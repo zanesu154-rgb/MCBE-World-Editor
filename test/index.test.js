@@ -14,6 +14,21 @@ function textOf(result, category, includes) {
     });
 }
 
+test('translation keys are not marked as needing localization', async function () {
+    const TextIndex = require('../src/text-index');
+    assert.equal(TextIndex.isTranslationKey('item.bed.black.name'), true);
+    assert.equal(TextIndex.isTranslationKey('tile.stone.name'), true);
+    assert.equal(TextIndex.isTranslationKey('%item.apple.name'), true);
+    assert.equal(TextIndex.needsLocalization('item.bed.black.name'), false);
+    assert.equal(TextIndex.needsLocalization('欢迎来到村庄'), true);
+    assert.equal(TextIndex.needsLocalization('命令方块'), true);
+    assert.equal(TextIndex.needsLocalization('世界名'), true);
+    assert.equal(TextIndex.needsLocalization('容器名还没改'), true);
+    const result = await openBuffer('village.mcstructure', build.sampleStructure());
+    assert.equal(textOf(result, 'sign', '欢迎来到村庄').needsLocalization, true);
+    assert.equal(textOf(result, 'sign', 'Welcome').needsLocalization, true);
+});
+
 test('reads a structure and keeps world coordinates', async function () {
     const result = await openBuffer('village.mcstructure', build.sampleStructure());
     const sign = textOf(result, 'sign', '欢迎来到村庄');

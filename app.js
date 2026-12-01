@@ -58,14 +58,18 @@
 
     function renderFilters() {
         filters.innerHTML = '';
-        const labels = ['全部'].concat(Array.from(counts(result.units).keys()));
+        const labels = ['全部', '需要汉化'].concat(Array.from(counts(result.units).keys()));
+        const needsCount = result.units.filter(function (unit) { return unit.needsLocalization; }).length;
         labels.forEach(function (label) {
             const button = document.createElement('button');
             button.type = 'button';
-            button.textContent = label === '全部' ? '全部 ' + result.units.length : label + ' ' + counts(result.units).get(label);
-            button.setAttribute('aria-pressed', String((label === '全部' ? 'all' : label) === active));
+            const key = label === '全部' ? 'all' : label === '需要汉化' ? 'needs' : label;
+            if (label === '全部') button.textContent = '全部 ' + result.units.length;
+            else if (label === '需要汉化') button.textContent = '需要汉化 ' + needsCount;
+            else button.textContent = label + ' ' + counts(result.units).get(label);
+            button.setAttribute('aria-pressed', String(key === active));
             button.addEventListener('click', function () {
-                active = label === '全部' ? 'all' : label;
+                active = key;
                 renderFilters();
                 renderRows();
             });
@@ -76,7 +80,8 @@
     function visibleUnits() {
         const query = q.value.trim().toLowerCase();
         return result.units.filter(function (unit) {
-            if (active !== 'all' && unit.categoryLabel !== active) return false;
+            if (active === 'needs' && !unit.needsLocalization) return false;
+            if (active !== 'all' && active !== 'needs' && unit.categoryLabel !== active) return false;
             if (result.focus && result.focus.kind === 'cell') {
                 if (!unit.coord || unit.coord.x !== result.focus.x || unit.coord.z !== result.focus.z) return false;
                 if (result.focus.dim != null && unit.dimension != null && unit.dimension !== result.focus.dim) return false;
