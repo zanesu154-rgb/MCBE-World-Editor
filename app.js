@@ -8,6 +8,7 @@
     const body = document.querySelector('#list tbody');
     const drop = document.getElementById('drop');
     const fileInput = document.getElementById('file');
+    const cancel = document.getElementById('cancel');
     const save = document.getElementById('save');
     const view = document.getElementById('view');
     const caption = document.getElementById('view-caption');
@@ -225,7 +226,12 @@
     });
     function pngX(id) { return document.getElementById(id).value; }
 
+    let readController = null;
     async function openFile(file) {
+        if (readController) readController.abort();
+        const controller = new AbortController();
+        readController = controller;
+        cancel.hidden = false;
         setStatus('正在读取 ' + file.name + ' …');
         summary.hidden = true;
         tools.hidden = true;
@@ -234,11 +240,20 @@
         body.replaceChildren();
         try {
             const bytes = new Uint8Array(await file.arrayBuffer());
-            show(await MCBE.openBuffer(file.name, bytes));
+            show(await MCBE.openBuffer(file.name, bytes, {
+                signal: controller.signal,
+                onProgress: function (info) { setStatus('正在读取' + (info.stage || '') + '…'); },
+            }));
         } catch (e) {
-            setStatus(e.message || String(e));
+            setStatus(e.message === '已取消' ? '已取消，没有打开不完整的存档。' : (e.message || String(e)));
+        } finally {
+            cancel.hidden = true;
+            if (readController === controller) readController = null;
         }
     }
+    cancel.addEventListener('click', function () {
+        if (readController) readController.abort();
+    });
 
     function paintCell(x, z, color, bounds, cell) {
         const ctx = canvas.getContext('2d');

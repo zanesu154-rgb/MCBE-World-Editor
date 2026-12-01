@@ -1,5 +1,7 @@
-/* Surface colors from Bedrock subchunks 8 and 9 (1.18-style sections).
- * Older or broken sections stay empty. This is not a resource-pack renderer.
+/* Surface colors from Bedrock subchunks.
+ * Versions 8 and 9 use a block-name palette. Version 1 is the older numeric
+ * block-id layout; only a short public id list is mapped, unknown ids still
+ * get a color. Anything else stays empty. Not a resource-pack renderer.
  */
 (function (root, factory) {
     const deps = (typeof module === 'object' && module.exports)
@@ -52,9 +54,36 @@
         return { bits: bits, indices: indices, palette: palette, offset: read.offset };
     }
 
+    const LEGACY_NAMES = {
+        0: 'minecraft:air',
+        1: 'minecraft:stone',
+        2: 'minecraft:grass_block',
+        3: 'minecraft:dirt',
+        4: 'minecraft:cobblestone',
+        5: 'minecraft:oak_planks',
+        8: 'minecraft:water',
+        9: 'minecraft:water',
+        10: 'minecraft:lava',
+        12: 'minecraft:sand',
+        17: 'minecraft:oak_log',
+        18: 'minecraft:oak_leaves',
+        24: 'minecraft:sandstone',
+    };
+
+    function decodeLegacy(bytes) {
+        if (bytes.length < 1 + 4096) throw new Error('旧子区块太短');
+        return { legacy: true, blocks: bytes.subarray(1, 1 + 4096) };
+    }
+
+    function legacyName(id) {
+        if (LEGACY_NAMES[id]) return LEGACY_NAMES[id];
+        return id ? 'legacy:' + id : 'minecraft:air';
+    }
+
     function decodeSubchunk(bytes) {
         if (!bytes || bytes.length < 2) throw new Error('空的子区块');
         const version = bytes[0];
+        if (version === 1) return decodeLegacy(bytes);
         if (version !== 8 && version !== 9) throw new Error('不支持的子区块版本 ' + version);
         let offset = 1;
         let storages = 1;
@@ -98,11 +127,21 @@
                     const base = (layer.index + shift) * 16;
                     for (let y = 15; y >= 0; y--) {
                         const storage = layer.storage;
-                        const paletteIndex = storage.indices ? storage.indices[(x << 8) | (z << 4) | y] : 0;
-                        const block = storage.palette[paletteIndex];
-                        if (!block || isAir(block.name)) continue;
-                        const color = Overview.colorFor(block.name) || '#9aa7b2';
-                        found = { x: x, z: z, y: base + y, name: block.name, states: block.states, color: color };
+                        const at = (x << 8) | (z << 4) | y;
+                        let name = '';
+                        let states = '';
+                        if (storage.legacy) {
+                            name = legacyName(storage.blocks[at]);
+                        } else {
+                            const paletteIndex = storage.indices ? storage.indices[at] : 0;
+                            const block = storage.palette[paletteIndex];
+                            if (!block) continue;
+                            name = block.name;
+                            states = block.states;
+                        }
+                        if (isAir(name)) continue;
+                        const color = Overview.colorFor(name) || '#9aa7b2';
+                        found = { x: x, z: z, y: base + y, name: name, states: states, color: color };
                         break;
                     }
                 }
