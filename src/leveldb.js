@@ -243,10 +243,17 @@
         if (!files.has(current)) throw new Error('找不到 ' + current);
         const man = parseManifest(files.get(current));
         const latest = new Map();
+        const chunkLatest = new Map();
         let maxSeq = man.lastSeq;
 
         function put(key, seq, type, value) {
             if (seq > maxSeq) maxSeq = seq;
+            const chunk = chunkFromKey(key);
+            if (chunk) {
+                const id = hex(key);
+                const prev = chunkLatest.get(id);
+                if (!prev || seq > prev.seq) chunkLatest.set(id, { seq: seq, type: type, chunk: chunk });
+            }
             if (filter && !filter(key)) return;
             const id = hex(key);
             const old = latest.get(id);
@@ -286,6 +293,15 @@
 
         const live = [];
         latest.forEach(function (e) { if (e.type === 1) live.push(e); });
+        const chunks = [];
+        const seenChunks = new Set();
+        chunkLatest.forEach(function (entry) {
+            if (entry.type !== 1) return;
+            const id = entry.chunk.dim + ':' + entry.chunk.x + ':' + entry.chunk.z;
+            if (seenChunks.has(id)) return;
+            seenChunks.add(id);
+            chunks.push(entry.chunk);
+        });
         return {
             info: {
                 manifest: current,
@@ -297,7 +313,25 @@
                 currentLog: logs.length ? logs[logs.length - 1][1] : null,
             },
             entries: function () { return live; },
+            chunks: chunks,
         };
+    }
+
+    function startsWithAscii(key, text) {
+        if (key.length < text.length) return false;
+        for (let i = 0; i < text.length; i++) if (key[i] !== text.charCodeAt(i)) return false;
+        return true;
+    }
+
+    function chunkFromKey(key) {
+        if (key.length !== 9 && key.length !== 10 && key.length !== 13 && key.length !== 14) return null;
+        if (startsWithAscii(key, 'map_') || startsWithAscii(key, 'player_') || startsWithAscii(key, '~local_player')) return null;
+        const view = new DataView(key.buffer, key.byteOffset, key.byteLength);
+        const x = view.getInt32(0, true);
+        const z = view.getInt32(4, true);
+        const dim = key.length >= 13 ? view.getInt32(8, true) : 0;
+        if (Math.abs(x) > 30000000 || Math.abs(z) > 30000000) return null;
+        return { x: x, z: z, dim: dim };
     }
 
     function writeVarint(arr, n) {
@@ -382,5 +416,5 @@
         }
     }
 
-    return { openDb, appendPuts, confirmPuts, latin1, sameBytes };
+    return { openDb, appendPuts, confirmPuts, chunkFromKey, latin1, sameBytes };
 });

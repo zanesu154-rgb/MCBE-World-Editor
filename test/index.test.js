@@ -196,6 +196,73 @@ test('rejects an overlong book page before anything is marked dirty', async func
     await assert.rejects(session.build(), /没有修改/);
 });
 
+test('structure top view uses the first layer and ignores water', function () {
+    const Overview = require('../src/overview');
+    const tags = NBT.readAll(build.root([
+        build.L('size', build.T.INT, [2, 2, 1]),
+        build.C('structure', [
+            build.L('block_indices', build.T.LIST, [
+                { et: build.T.INT, items: [0, 2, 1, 2] },
+                { et: build.T.INT, items: [3, 3, 3, 3] },
+            ]),
+            build.C('palette', [build.C('default', [
+                build.L('block_palette', build.T.COMPOUND, [
+                    [build.S('name', 'minecraft:grass_block'), build.C('states', [build.S('snowy', 'false')])],
+                    [build.S('name', 'minecraft:stone'), build.C('states', [])],
+                    [build.S('name', 'minecraft:air'), build.C('states', [])],
+                    [build.S('name', 'minecraft:water'), build.C('states', [])],
+                ]),
+            ])]),
+        ]),
+    ]));
+    const grid = Overview.structureGrid(tags);
+    assert.equal(grid.origin, null);
+    assert.deepEqual(grid.cells.map(function (cell) { return [cell.x, cell.z, cell.name]; }), [
+        [0, 0, 'minecraft:grass_block'],
+        [1, 0, 'minecraft:stone'],
+    ]);
+    assert.equal(grid.cells[0].states, 'snowy=false');
+    const wider = Overview.expandGrid(grid, [{ coord: { x: 4, y: 1, z: 6 } }]);
+    assert.equal(wider.maxX, 4);
+    assert.equal(wider.maxZ, 6);
+});
+
+test('saved range comes from keys, including a subchunk and another dimension', async function () {
+    const sign = build.root([build.S('id', 'Sign'), build.I('x', 20), build.I('y', 64), build.I('z', 5), build.C('FrontText', [build.S('Text', '区块里的牌子')])]);
+    const over = build.concat([build.i32(1), build.i32(0), Buffer.from([49])]);
+    const sub = build.concat([build.i32(1), build.i32(0), Buffer.from([47, 0])]);
+    const nether = build.concat([build.i32(4), build.i32(5), build.i32(1), Buffer.from([49])]);
+    const player = build.root([
+        build.L('Pos', build.T.FLOAT, [18.2, 70, 3.4]),
+        build.I('DimensionId', 0),
+    ]);
+    const level = build.concat([
+        Buffer.alloc(8),
+        build.root([build.S('LevelName', '范围'), build.I('SpawnX', 16), build.I('SpawnZ', 32)]),
+    ]);
+    level.writeInt32LE(9, 0);
+    level.writeInt32LE(level.length - 8, 4);
+    const zipped = build.zipStored([
+        { name: 'level.dat', data: level },
+        { name: 'db/CURRENT', data: Buffer.from('MANIFEST-000001\n') },
+        { name: 'db/MANIFEST-000001', data: build.manifest(1) },
+        { name: 'db/000001.log', data: build.logRecord(build.writeBatch(1, [
+            { key: over, value: sign },
+            { key: sub, value: Buffer.from([1]) },
+            { key: nether, value: sign },
+            { key: Buffer.from('map_1'), value: Buffer.from([0]) },
+            { key: Buffer.from('~local_player'), value: player },
+        ])) },
+    ]);
+    const session = await openBuffer('range.mcworld', zipped);
+    assert.equal(session.chunks.length, 2);
+    assert.ok(session.chunks.some(function (chunk) { return chunk.dim === 0 && chunk.x === 1 && chunk.z === 0; }));
+    assert.ok(session.chunks.some(function (chunk) { return chunk.dim === 1 && chunk.x === 4 && chunk.z === 5; }));
+    assert.equal(session.markers.find(function (mark) { return mark.label === '出生点'; }).x, 16);
+    assert.equal(session.markers.find(function (mark) { return mark.label === '本地玩家'; }).z, 3);
+    assert.equal(session.grid, null);
+});
+
 test('reads a zlib compressed table block', async function () {
     const key = Buffer.from('k');
     const value = Buffer.from('zlib-ok');

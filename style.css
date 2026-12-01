@@ -48,7 +48,10 @@ h1 { font-size: 2rem; font-weight: 600; margin: 0; letter-spacing: -0.03em; }
 }
 .drop p { margin: 10px 0 0; color: var(--muted); }
 .status { min-height: 1.4em; font-family: "Avenir Next", "Segoe UI", sans-serif; }
-.summary, .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
+.summary, .tools, .view-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
+.view { margin: 8px 0 16px; }
+#map { background: #ebe4d8; border: 1px solid var(--line); border-radius: 12px; image-rendering: pixelated; cursor: crosshair; max-width: 100%; }
+#hover { min-height: 1.4em; }
 .summary p, .note { margin: 0; font-family: "Avenir Next", "Segoe UI", sans-serif; color: var(--muted); }
 .filters { display: flex; flex-wrap: wrap; gap: 6px; }
 .filters button, #q {
