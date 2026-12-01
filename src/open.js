@@ -1,0 +1,87 @@
+/* Open a local .mcworld, .mctemplate, or .mcstructure. Read only. */
+(function (root, factory) {
+    const deps = (typeof module === 'object' && module.exports)
+        ? {
+            NBT: require('./nbt'),
+            LevelDB: require('./leveldb'),
+            Zip: require('./zip'),
+            TextIndex: require('./text-index'),
+        }
+        : root.MCBE;
+    const api = factory(deps.NBT, deps.LevelDB, deps.Zip, deps.TextIndex);
+    if (typeof module === 'object' && module.exports) module.exports = api;
+    else root.MCBE.openBuffer = api.openBuffer;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (NBT, LevelDB, Zip, TextIndex) {
+    'use strict';
+
+    function shortestLevelDat(files) {
+        let best = null;
+        files.forEach(function (_bytes, name) {
+            if (!/(^|\/)level\.dat$/.test(name)) return;
+            if (!best || name.length < best.length) best = name;
+        });
+        return best;
+    }
+
+    async function openWorldFiles(files, sourceName) {
+        const levelPath = shortestLevelDat(files);
+        if (!levelPath) throw new Error('没有找到 level.dat，这不是世界存档');
+        const rootDir = levelPath.replace(/level\.dat$/, '');
+        const dbFiles = new Map();
+        files.forEach(function (bytes, name) {
+            if (!name.startsWith(rootDir + 'db/')) return;
+            const rest = name.slice((rootDir + 'db/').length);
+            if (!rest || rest.includes('/')) return;
+            dbFiles.set(rest, bytes);
+        });
+        if (!dbFiles.size) throw new Error('存档里没有 db 文件夹');
+        let levelName = sourceName.replace(/\.(mcworld|mctemplate|zip)$/i, '');
+        const levelNameFile = files.get(rootDir + 'levelname.txt');
+        if (levelNameFile) {
+            const text = new TextDecoder().decode(levelNameFile).trim();
+            if (text) levelName = text;
+        }
+        const db = await LevelDB.openDb(dbFiles, TextIndex.wantKey);
+        const records = [];
+        db.entries().forEach(function (entry) {
+            const rec = { key: entry.key, value: entry.value, tags: [] };
+            if (entry.key.length >= 4 && entry.key[0] === 109 && entry.key[1] === 97 && entry.key[2] === 112 && entry.key[3] === 95) {
+                records.push(rec);
+                return;
+            }
+            try { rec.tags = NBT.readAll(entry.value); }
+            catch (e) { rec.error = e.message; }
+            records.push(rec);
+        });
+        let levelTags = [];
+        try {
+            levelTags = NBT.readAll(files.get(levelPath).subarray(8));
+            if (!levelTags.length) levelTags = NBT.readAll(files.get(levelPath));
+        } catch (e) {
+            try { levelTags = NBT.readAll(files.get(levelPath)); }
+            catch (e2) { throw new Error('level.dat 无法解析'); }
+        }
+        const indexed = TextIndex.indexWorldRecords(records, levelTags, levelName);
+        indexed.db = db.info;
+        indexed.warnings = indexed.warnings.concat(records.filter(function (r) { return r.error; }).map(function (r) {
+            return '有一条记录无法解析：' + r.error;
+        }));
+        return indexed;
+    }
+
+    async function openBuffer(fileName, bytes) {
+        const lower = fileName.toLowerCase();
+        if (lower.endsWith('.mcstructure')) {
+            let tags;
+            try { tags = NBT.readAll(bytes); }
+            catch (e) { throw new Error('结构文件无法解析'); }
+            if (!tags.length) throw new Error('结构文件是空的');
+            const name = fileName.replace(/^.*[\\/]/, '').replace(/\.mcstructure$/i, '');
+            return TextIndex.indexStructureTags(tags, name);
+        }
+        const files = await Zip.unzip(bytes);
+        return openWorldFiles(files, fileName.replace(/^.*[\\/]/, ''));
+    }
+
+    return { openBuffer, openWorldFiles };
+});

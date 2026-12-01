@@ -1,0 +1,7 @@
+{
+  "name": "mcbe-world-editor",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/index.test.js"
+  }
+}
