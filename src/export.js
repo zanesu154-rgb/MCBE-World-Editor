@@ -8,22 +8,56 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
     'use strict';
 
-    const MAX_SIDE = 1024;
+    const MAX_SIDE = 2048;
     const EMPTY = '#f7f3ea';
 
-    function corners(x1, z1, x2, z2) {
+    function blockRect(x1, z1, x2, z2) {
         const nums = [x1, z1, x2, z2].map(function (value) { return Number(value); });
         if (nums.some(function (value) { return !Number.isInteger(value); })) throw new Error('两个角都要是整数坐标');
         const minX = Math.min(nums[0], nums[2]);
         const maxX = Math.max(nums[0], nums[2]);
         const minZ = Math.min(nums[1], nums[3]);
         const maxZ = Math.max(nums[1], nums[3]);
-        const width = maxX - minX + 1;
-        const height = maxZ - minZ + 1;
-        if (width > MAX_SIDE || height > MAX_SIDE) {
+        return { minX: minX, maxX: maxX, minZ: minZ, maxZ: maxZ, width: maxX - minX + 1, height: maxZ - minZ + 1, clipped: false };
+    }
+
+    function capRect(rect) {
+        let maxX = rect.maxX;
+        let maxZ = rect.maxZ;
+        let clipped = false;
+        if (rect.width > MAX_SIDE) { maxX = rect.minX + MAX_SIDE - 1; clipped = true; }
+        if (rect.height > MAX_SIDE) { maxZ = rect.minZ + MAX_SIDE - 1; clipped = true; }
+        const next = blockRect(rect.minX, rect.minZ, maxX, maxZ);
+        next.clipped = clipped;
+        return next;
+    }
+
+    function corners(x1, z1, x2, z2) {
+        const rect = blockRect(x1, z1, x2, z2);
+        if (rect.width > MAX_SIDE || rect.height > MAX_SIDE) {
             throw new Error('边长超过 ' + MAX_SIDE + '，请缩小范围');
         }
-        return { minX: minX, maxX: maxX, minZ: minZ, maxZ: maxZ, width: width, height: height };
+        return rect;
+    }
+
+    function viewportRect(map, transform, viewWidth, viewHeight) {
+        const scale = transform && transform.scale ? transform.scale : 1;
+        const tx = transform && transform.x ? transform.x : 0;
+        const ty = transform && transform.y ? transform.y : 0;
+        const span = map.mode === 'structure' ? 1 : 16;
+        const originX = map.minX * span;
+        const originZ = map.minZ * span;
+        const x0 = (0 - tx) / scale;
+        const y0 = (0 - ty) / scale;
+        const x1 = (viewWidth - tx) / scale;
+        const y1 = (viewHeight - ty) / scale;
+        const minX = Math.floor(originX + x0 / map.block);
+        const minZ = Math.floor(originZ + y0 / map.block);
+        let maxX = Math.ceil(originX + x1 / map.block) - 1;
+        let maxZ = Math.ceil(originZ + y1 / map.block) - 1;
+        if (maxX < minX) maxX = minX;
+        if (maxZ < minZ) maxZ = minZ;
+        return capRect(blockRect(minX, minZ, maxX, maxZ));
     }
 
     function csvCell(value) {
@@ -148,5 +182,5 @@
         return cell ? cell.color : '#f7f3ea';
     }
 
-    return { MAX_SIDE: MAX_SIDE, corners: corners, csv: csv, png: png, pixels: pixels, worldColor: worldColor, structureColor: structureColor };
+    return { MAX_SIDE: MAX_SIDE, blockRect: blockRect, capRect: capRect, corners: corners, viewportRect: viewportRect, csv: csv, png: png, pixels: pixels, worldColor: worldColor, structureColor: structureColor };
 });

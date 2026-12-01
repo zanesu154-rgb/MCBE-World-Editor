@@ -35,7 +35,9 @@
     const markerAdd = document.getElementById('marker-add');
     const markerQuery = document.getElementById('marker-q');
     const markerList = document.getElementById('marker-list');
-    const pngButton = document.getElementById('png');
+    const pngView = document.getElementById('png-view');
+    const selectModeButton = document.getElementById('select-mode');
+    const pngSelection = document.getElementById('png-selection');
     const csvButton = document.getElementById('csv');
     let result = null;
     let active = 'all';
@@ -43,6 +45,8 @@
     let userMarkers = [];
     let openUnitId = null;
     let gridOn = true;
+    let selectMode = false;
+    let exportRect = null;
     try { gridOn = MCBE.View.gridShown(localStorage.getItem('mcbe-show-grid')); } catch (e) { gridOn = true; }
 
     function setStatus(text) { status.textContent = text; }
@@ -264,7 +268,15 @@
         if (gridCanvas.height !== height) gridCanvas.height = height;
         const ctx = gridCanvas.getContext('2d');
         ctx.clearRect(0, 0, width, height);
-        if (!gridOn || !result || !result.viewMap || result.viewMap.mode !== 'world' || width < 2 || height < 2) return;
+        if (gridOn && result && result.viewMap && result.viewMap.mode === 'world' && width >= 2 && height >= 2) drawChunkGrid();
+        paintExportRect();
+    }
+
+    function drawChunkGrid() {
+        const width = gridCanvas.width;
+        const height = gridCanvas.height;
+        const ctx = gridCanvas.getContext('2d');
+        if (!result || !result.viewMap) return;
         const map = result.viewMap;
         const t = transformFor(mapKey());
         const scale = t.scale || 1;
@@ -309,6 +321,45 @@
     function alignedStart(origin, viewOffsetBlocks, step) {
         const world = origin + viewOffsetBlocks;
         return origin + Math.ceil((world - origin) / step) * step;
+    }
+
+    function blockOrigin(map) {
+        const span = map.mode === 'structure' ? 1 : 16;
+        return { x: map.minX * span, z: map.minZ * span };
+    }
+
+    function blockFromEvent(event) {
+        const box = mapViewport.getBoundingClientRect();
+        const t = transformFor(mapKey());
+        const scale = t.scale || 1;
+        const map = result.viewMap;
+        const origin = blockOrigin(map);
+        const cx = (event.clientX - box.left - t.x) / scale;
+        const cy = (event.clientY - box.top - t.y) / scale;
+        return {
+            x: Math.floor(origin.x + cx / map.block),
+            z: Math.floor(origin.z + cy / map.block),
+        };
+    }
+
+    function paintExportRect() {
+        if (!exportRect || !gridCanvas || !result || !result.viewMap) return;
+        const map = result.viewMap;
+        const t = transformFor(mapKey());
+        const scale = t.scale || 1;
+        const origin = blockOrigin(map);
+        const x = t.x + (exportRect.minX - origin.x) * map.block * scale;
+        const y = t.y + (exportRect.minZ - origin.z) * map.block * scale;
+        const w = exportRect.width * map.block * scale;
+        const h = exportRect.height * map.block * scale;
+        const ctx = gridCanvas.getContext('2d');
+        ctx.save();
+        ctx.fillStyle = 'rgba(194, 65, 12, 0.22)';
+        ctx.strokeStyle = '#c2410c';
+        ctx.lineWidth = 2;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x + 1, y + 1, Math.max(w - 2, 1), Math.max(h - 2, 1));
+        ctx.restore();
     }
 
     function showSavedDimension(saved) {
@@ -365,17 +416,42 @@
         if (!marker) { setStatus('没有找到这个标记'); return; }
         jumpTo(marker);
     });
-    pngButton.addEventListener('click', async function () {
+    function currentViewRect() {
+        if (!result || !result.viewMap) return null;
+        return MCBE.Export.viewportRect(result.viewMap, transformFor(mapKey()), mapViewport.clientWidth, mapViewport.clientHeight);
+    }
+
+    async function exportPng(rect, label) {
+        const dim = result.grid ? 0 : result.dim;
+        const bytes = await MCBE.Export.png(rect, function (x, z) {
+            return result.grid ? MCBE.Export.structureColor(result.grid, x, z) : MCBE.Export.worldColor(result, x, z, dim);
+        });
+        const base = (result.fileName || result.name || 'map').replace(/\.[^.]+$/, '');
+        downloadBytes(bytes, base + '-' + rect.minX + '_' + rect.minZ + '.png', 'image/png');
+        const clipped = rect.clipped ? '。长边超过 ' + MCBE.Export.MAX_SIDE + '，已从起点裁掉多余部分' : '';
+        setStatus('已导出' + label + ' ' + rect.width + ' × ' + rect.height + '，一像素一方块，图上没有文字' + clipped + '。');
+    }
+
+    pngView.addEventListener('click', async function () {
         if (!result) return;
         try {
-            const rect = MCBE.Export.corners(pngX('png-x1'), pngX('png-z1'), pngX('png-x2'), pngX('png-z2'));
-            const dim = result.grid ? 0 : result.dim;
-            const bytes = await MCBE.Export.png(rect, function (x, z) {
-                return result.grid ? MCBE.Export.structureColor(result.grid, x, z) : MCBE.Export.worldColor(result, x, z, dim);
-            });
-            const base = (result.fileName || result.name || 'map').replace(/\.[^.]+$/, '');
-            downloadBytes(bytes, base + '-' + rect.minX + '_' + rect.minZ + '.png', 'image/png');
-            setStatus('已导出 ' + rect.width + ' × ' + rect.height + ' 的地表 PNG，图上没有文字。');
+            const rect = currentViewRect();
+            if (!rect) return;
+            await exportPng(rect, '当前视口');
+        } catch (e) {
+            setStatus(e.message || String(e));
+        }
+    });
+    selectModeButton.addEventListener('click', function () {
+        selectMode = !selectMode;
+        selectModeButton.setAttribute('aria-pressed', selectMode ? 'true' : 'false');
+        canvas.classList.toggle('selecting', selectMode);
+        setStatus(selectMode ? '框选已开。在地图上拖一块矩形，再导出选区。Ctrl 拖动仍然是平移。' : '框选已关。单击仍然选中格子。');
+    });
+    pngSelection.addEventListener('click', async function () {
+        if (!result || !exportRect) return;
+        try {
+            await exportPng(MCBE.Export.capRect(exportRect), '选区');
         } catch (e) {
             setStatus(e.message || String(e));
         }
@@ -386,8 +462,6 @@
         downloadBytes(new TextEncoder().encode(MCBE.Export.csv(result.units)), base + '-texts.csv', 'text/csv');
         setStatus('已下载文字清单。长句在 CSV 里，不在 PNG 上。');
     });
-    function pngX(id) { return document.getElementById(id).value; }
-
     let readController = null;
     let colorToken = 0;
     async function openFile(file) {
@@ -829,14 +903,33 @@
     });
     let suppressClick = false;
     let drag = null;
+    let selectDrag = null;
     canvas.addEventListener('pointerdown', function (event) {
-        if (!result || event.button !== 0 || !event.ctrlKey) return;
-        drag = { x: event.clientX, y: event.clientY };
-        suppressClick = false;
+        if (!result || event.button !== 0) return;
+        if (event.ctrlKey) {
+            drag = { x: event.clientX, y: event.clientY };
+            suppressClick = false;
+            canvas.setPointerCapture(event.pointerId);
+            event.preventDefault();
+            return;
+        }
+        if (!selectMode || !result.viewMap) return;
+        const block = blockFromEvent(event);
+        selectDrag = { x: block.x, z: block.z, sx: event.clientX, sy: event.clientY, moved: false };
+        suppressClick = true;
         canvas.setPointerCapture(event.pointerId);
         event.preventDefault();
     });
     canvas.addEventListener('pointermove', function (event) {
+        if (selectDrag && result && result.viewMap) {
+            if (Math.abs(event.clientX - selectDrag.sx) + Math.abs(event.clientY - selectDrag.sy) >= 4) selectDrag.moved = true;
+            if (!selectDrag.moved) return;
+            const block = blockFromEvent(event);
+            exportRect = MCBE.Export.blockRect(selectDrag.x, selectDrag.z, block.x, block.z);
+            pngSelection.disabled = false;
+            paintGrid();
+            return;
+        }
         if (!drag || !result) return;
         const dx = event.clientX - drag.x;
         const dy = event.clientY - drag.y;
@@ -847,8 +940,8 @@
         result.mapTransforms.set(key, MCBE.View.pan(transformFor(key), dx, dy));
         applyMapTransform();
     });
-    canvas.addEventListener('pointerup', function () { drag = null; });
-    canvas.addEventListener('pointercancel', function () { drag = null; });
+    canvas.addEventListener('pointerup', function () { drag = null; selectDrag = null; });
+    canvas.addEventListener('pointercancel', function () { drag = null; selectDrag = null; });
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(function () { paintGrid(); }).observe(mapViewport);
     mapViewport.addEventListener('wheel', function (event) {
         if (!result) return;
@@ -864,7 +957,7 @@
         applyMapTransform();
     }, { passive: false });
     canvas.addEventListener('click', function (event) {
-        if (event.ctrlKey || suppressClick) { suppressClick = false; return; }
+        if (event.ctrlKey || selectMode || suppressClick) { suppressClick = false; return; }
         const hit = hitAt(event);
         if (!hit || !result) return;
         if (hit.marker) jumpTo(hit.marker);

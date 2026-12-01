@@ -36,7 +36,7 @@
                 <button id="grid-toggle" type="button" aria-pressed="true">网格</button>
                 <button id="clear-focus" type="button" hidden>显示全部文字</button>
             </div>
-            <p class="note">滚轮缩放。按住 Ctrl 拖动平移。单击仍然选中格子或文字钉。</p>
+            <p class="note">滚轮缩放。按住 Ctrl 拖动平移。单击选中格子或文字钉。框选是单独的模式，用来拖一块矩形。</p>
             <div id="map-viewport" class="map-viewport">
                 <canvas id="map" width="320" height="180"></canvas>
                 <canvas id="map-grid" class="map-grid" width="320" height="180"></canvas>
@@ -51,11 +51,9 @@
                 <ul id="marker-list"></ul>
             </div>
             <div class="export-box">
-                <input id="png-x1" inputmode="numeric" placeholder="角 1 X" autocomplete="off">
-                <input id="png-z1" inputmode="numeric" placeholder="角 1 Z" autocomplete="off">
-                <input id="png-x2" inputmode="numeric" placeholder="角 2 X" autocomplete="off">
-                <input id="png-z2" inputmode="numeric" placeholder="角 2 Z" autocomplete="off">
-                <button id="png" type="button">导出地表 PNG</button>
+                <button id="png-view" type="button">导出当前视口</button>
+                <button id="select-mode" type="button" aria-pressed="false">框选</button>
+                <button id="png-selection" type="button" disabled>导出选区</button>
                 <button id="csv" type="button">下载文字清单</button>
             </div>
         </section>
