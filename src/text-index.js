@@ -55,6 +55,21 @@
         return true;
     }
 
+    function isTranslationKey(text) {
+        if (typeof text !== 'string') return false;
+        const plain = text.replace(/§./g, '').trim();
+        if (!plain || /\s/.test(plain)) return false;
+        if (/^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(plain)) return true;
+        if (/^%[A-Za-z0-9_.:-]+$/.test(plain)) return true;
+        return /^[A-Za-z0-9_.:%-]+$/.test(plain) && /[.:]/.test(plain);
+    }
+
+    function needsLocalization(text) {
+        if (typeof text !== 'string') return false;
+        const plain = text.replace(/§./g, '').trim();
+        return !!plain && !isTranslationKey(plain);
+    }
+
     function coord(compound) {
         const x = NBT.num(compound, 'x');
         const y = NBT.num(compound, 'y');
@@ -92,6 +107,7 @@
         if ((unit.category === 'command' || unit.category === 'world') && !String(unit.stored || '').trim()) return;
         unit.text = shown.text;
         unit.rawtext = shown.rawtext;
+        unit.needsLocalization = needsLocalization(shown.text);
         unit.categoryLabel = CATEGORY[unit.category] || unit.category;
         this.units.push(unit);
     };
@@ -452,6 +468,7 @@
         const shown = visible(stored);
         unit.text = shown.text;
         unit.rawtext = shown.rawtext;
+        unit.needsLocalization = needsLocalization(shown.text);
         unit.edited = true;
         return unit;
     }
@@ -500,5 +517,5 @@
         };
     }
 
-    return { indexStructureTags, indexWorldRecords, wantKey, edit, CATEGORY };
+    return { indexStructureTags, indexWorldRecords, wantKey, edit, isTranslationKey, needsLocalization, CATEGORY };
 });

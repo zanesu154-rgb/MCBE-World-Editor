@@ -16,7 +16,7 @@ body {
     background: var(--paper);
     line-height: 1.45;
 }
-.top, main { width: min(1100px, calc(100% - 32px)); margin: 0 auto; }
+.top, main { width: min(1600px, calc(100% - 24px)); margin: 0 auto; }
 .top {
     display: flex;
     justify-content: space-between;
@@ -62,8 +62,17 @@ h1 { font-size: 2rem; font-weight: 600; margin: 0; letter-spacing: -0.03em; }
     cursor: pointer;
 }
 .summary, .tools, .view-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
-.view { margin: 8px 0 16px; }
-.workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); gap: 16px; align-items: start; }
+.view { margin: 8px 0 16px; min-width: 0; }
+.workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(360px, 440px);
+    grid-template-areas: "map editor";
+    gap: 16px;
+    align-items: start;
+    width: 100%;
+}
+#view { grid-area: map; width: 100%; min-width: 0; }
+#editor { grid-area: editor; width: 100%; min-width: 0; }
 .map-viewport {
     overflow: hidden;
     min-height: 240px;
@@ -90,8 +99,32 @@ h1 { font-size: 2rem; font-weight: 600; margin: 0; letter-spacing: -0.03em; }
     padding: 12px;
 }
 .editor-pane[hidden] { display: none; }
-.editor-pane .table-wrap { max-height: calc(100vh - 240px); overflow: auto; }
-.editor-pane .tools { margin-top: 0; }
+.editor-pane .table-wrap { max-height: calc(100vh - 280px); overflow: auto; max-width: 100%; }
+.editor-pane .tools {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    margin-top: 0;
+}
+.editor-pane .filters { width: 100%; }
+.editor-pane .filters button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    width: auto;
+}
+.editor-pane #q { width: 100%; min-width: 0; }
+.editor-pane table { width: max-content; min-width: 100%; }
+.editor-pane th,
+.editor-pane td:nth-child(-n+3) { white-space: nowrap; }
+.editor-pane th:nth-child(1),
+.editor-pane td:nth-child(1) { min-width: 7em; }
+.editor-pane th:nth-child(2),
+.editor-pane td:nth-child(2) { min-width: 4.5em; }
+.editor-pane th:nth-child(3),
+.editor-pane td:nth-child(3) { min-width: 10em; }
+.editor-pane th:nth-child(4),
+.editor-pane td:nth-child(4) { min-width: 14rem; }
 #hover { min-height: 1.4em; }
 .marker-box, .export-box { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 .marker-box input, .export-box input {
@@ -170,7 +203,7 @@ textarea.edited { border-color: var(--accent); }
 @media (max-width: 860px) {
     .top { flex-direction: column; align-items: start; }
     h1 { font-size: 1.6rem; }
-    .workspace { grid-template-columns: 1fr; }
+    .workspace { grid-template-columns: 1fr; grid-template-areas: "map" "editor"; }
     .editor-pane { position: static; max-height: none; }
     .editor-pane .table-wrap { max-height: none; }
 }
