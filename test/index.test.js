@@ -465,6 +465,41 @@ test('an old numeric subchunk can be colored and its sign can still be edited', 
     assert.equal(textOf(again, 'sign', '改过的旧档').text, '改过的旧档');
 });
 
+test('scan progress reports keys before the total is known, and a table total once it is', async function () {
+    const LevelDB = require('../src/leveldb');
+    assert.match(LevelDB.describeProgress({ stage: '日志', done: 4, total: null, keys: 4, chunks: 1 }), /已看到 4 个键，1 个区块/);
+    assert.match(LevelDB.describeProgress({ stage: '地表', done: 2, total: 10 }), /2 \/ 10 个区块/);
+    const logEvents = [];
+    const files = new Map([
+        ['CURRENT', Buffer.from('MANIFEST-000001\n')],
+        ['MANIFEST-000001', build.manifest(1)],
+        ['000001.log', build.logRecord(build.writeBatch(1, [
+            { key: build.concat([build.i32(0), build.i32(0), Buffer.from([49])]), value: Buffer.from([1]) },
+        ]))],
+    ]);
+    await LevelDB.openDb(files, function () { return true; }, { onProgress: function (info) { logEvents.push(info); } });
+    assert.ok(logEvents.some(function (info) { return info.stage === '日志' && info.total == null && info.keys >= 1; }));
+    assert.equal(logEvents[0].stage, '开始');
+    assert.equal(logEvents[0].total, null);
+
+    const tableEvents = [];
+    const key = Buffer.from('k');
+    const value = Buffer.from('zlib-ok');
+    const tables = new Map([
+        ['CURRENT', Buffer.from('MANIFEST-000001\n')],
+        ['MANIFEST-000001', build.logRecord(build.concat([
+            build.varint(2), build.varint(2),
+            build.varint(7), build.varint(0), build.varint(1), build.varint(1), build.varint(1), Buffer.from([0]), build.varint(1), Buffer.from([1]),
+        ]))],
+        ['000001.ldb', build.compressedTable(key, value)],
+    ]);
+    await LevelDB.openDb(tables, function () { return true; }, { onProgress: function (info) { tableEvents.push(info); } });
+    const blocks = tableEvents.filter(function (info) { return info.stage === '数据表' && info.total != null; });
+    assert.ok(blocks.length >= 1);
+    assert.equal(blocks[blocks.length - 1].done, blocks[blocks.length - 1].total);
+    assert.ok(blocks[blocks.length - 1].keys >= 1);
+});
+
 test('a cancelled key scan does not return a partial world', async function () {
     const LevelDB = require('../src/leveldb');
     const files = new Map([

@@ -9,6 +9,9 @@
     const drop = document.getElementById('drop');
     const fileInput = document.getElementById('file');
     const cancel = document.getElementById('cancel');
+    const progressWrap = document.getElementById('progress-wrap');
+    const loadProgress = document.getElementById('load-progress');
+    const progressLabel = document.getElementById('progress-label');
     const save = document.getElementById('save');
     const view = document.getElementById('view');
     const caption = document.getElementById('view-caption');
@@ -30,6 +33,18 @@
     let userMarkers = [];
 
     function setStatus(text) { status.textContent = text; }
+
+    function showProgress(info) {
+        progressWrap.hidden = false;
+        progressLabel.textContent = MCBE.LevelDB.describeProgress(info || {});
+        if (!info || info.total == null) loadProgress.removeAttribute('value');
+        else {
+            loadProgress.max = info.total || 1;
+            loadProgress.value = info.done || 0;
+        }
+    }
+
+    function hideProgress() { progressWrap.hidden = true; }
 
     function counts(units) {
         const map = new Map();
@@ -155,10 +170,20 @@
         try { userMarkers = MCBE.Markers.forFile(localStorage, indexed.fileName || indexed.name); }
         catch (e) { userMarkers = []; }
         renderMarkers();
-        drawView();
         refreshSave();
         renderFilters();
         renderRows();
+        const coloring = drawView();
+        if (coloring && coloring.then) {
+            setStatus('文字已经列出，可以先看、先改。地表还在绘制。');
+            return coloring;
+        }
+        finishLoad();
+    }
+
+    function finishLoad() {
+        hideProgress();
+        if (readController) readController = null;
         setStatus('可以改文字。下载前会把写回的数据再读一遍，对不上就不给文件。');
     }
 
@@ -227,11 +252,13 @@
     function pngX(id) { return document.getElementById(id).value; }
 
     let readController = null;
+    let colorToken = 0;
     async function openFile(file) {
         if (readController) readController.abort();
+        colorToken++;
         const controller = new AbortController();
         readController = controller;
-        cancel.hidden = false;
+        showProgress({ stage: '打开', done: 0, total: null, keys: 0, chunks: 0 });
         setStatus('正在读取 ' + file.name + ' …');
         summary.hidden = true;
         tools.hidden = true;
@@ -240,15 +267,16 @@
         body.replaceChildren();
         try {
             const bytes = new Uint8Array(await file.arrayBuffer());
-            show(await MCBE.openBuffer(file.name, bytes, {
+            if (controller.signal.aborted) throw new Error('已取消');
+            await show(await MCBE.openBuffer(file.name, bytes, {
                 signal: controller.signal,
-                onProgress: function (info) { setStatus('正在读取' + (info.stage || '') + '…'); },
+                onProgress: showProgress,
             }));
         } catch (e) {
-            setStatus(e.message === '已取消' ? '已取消，没有打开不完整的存档。' : (e.message || String(e)));
-        } finally {
-            cancel.hidden = true;
+            colorToken++;
+            hideProgress();
             if (readController === controller) readController = null;
+            setStatus(e.message === '已取消' ? '已取消，没有打开不完整的存档。' : (e.message || String(e)));
         }
     }
     cancel.addEventListener('click', function () {
@@ -323,14 +351,19 @@
         const present = new Set();
         (result.chunks || []).forEach(function (chunk) { present.add(chunk.dim); });
         (result.markers || []).forEach(function (mark) { present.add(mark.dim); });
-        const dimIds = Array.from(present);
+        const dimIds = Array.from(present).sort(function (a, b) { return a - b; });
         if (!dimIds.length) dimIds.push(0);
-        if (dimIds.indexOf(result.dim) < 0) result.dim = dimIds[0];
+        if (dimIds.indexOf(result.dim) < 0) result.dim = dimIds.indexOf(0) >= 0 ? 0 : dimIds[0];
+        const countsByDim = new Map();
+        (result.chunks || []).forEach(function (chunk) {
+            countsByDim.set(chunk.dim, (countsByDim.get(chunk.dim) || 0) + 1);
+        });
         dims.innerHTML = '';
         dimIds.forEach(function (dim) {
             const button = document.createElement('button');
             button.type = 'button';
-            button.textContent = dim === 0 ? '主世界' : dim === 1 ? '下界' : dim === 2 ? '末地' : '维度 ' + dim;
+            const name = dim === 0 ? '主世界' : dim === 1 ? '下界' : dim === 2 ? '末地' : '维度 ' + dim;
+            button.textContent = name + ' ' + (countsByDim.get(dim) || 0);
             button.setAttribute('aria-pressed', String(dim === result.dim));
             button.addEventListener('click', function () { result.dim = dim; result.focus = null; drawView(); renderRows(); });
             dims.appendChild(button);
@@ -356,10 +389,12 @@
         });
         const cols = maxX - minX + 1;
         const rows = maxZ - minZ + 1;
+        const token = ++colorToken;
         if (cols > 800 || rows > 800) {
             caption.textContent = '已保存 ' + list.length + ' 个区块，跨度太大，这一阶段不铺开整张范围图。';
             canvas.width = 320;
             canvas.height = 80;
+            finishLoad();
             return;
         }
         const cell = Math.max(16, Math.min(64, Math.floor(640 / Math.max(cols, rows))));
@@ -369,8 +404,23 @@
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         const bounds = { minX: minX, maxX: maxX, minZ: minZ, maxZ: maxZ };
         if (!result.surfaceCache) result.surfaceCache = new Map();
+        result.viewMap = { mode: 'world', minX: minX, minZ: minZ, cell: cell, block: cell / 16 };
+        const dim = result.dim;
+        showProgress({ stage: '地表', done: 0, total: list.length, chunks: list.length });
+        return colorSurface();
+
+        async function colorSurface() {
         let uncolored = 0;
-        list.forEach(function (chunk) {
+        for (let i = 0; i < list.length; i++) {
+            if (token !== colorToken) return;
+            if (readController && readController.signal.aborted) {
+                caption.textContent = '已取消上色。文字列表仍然可用。';
+                hideProgress();
+                if (readController) readController = null;
+                setStatus('已取消上色。文字列表仍然可用。');
+                return;
+            }
+            const chunk = list[i];
             const sample = MCBE.Subchunk.cachedSample(result.surfaceCache, result.sections, chunk);
             const originX = (chunk.x - minX) * cell;
             const originY = (chunk.z - minZ) * cell;
@@ -378,29 +428,35 @@
                 uncolored++;
                 paintCell(chunk.x, chunk.z, '#f7f3ea', bounds, cell);
                 hits[hits.length - 1].chunk = chunk;
-                return;
-            }
-            const block = cell / 16;
-            for (let z = 0; z < 16; z++) {
-                for (let x = 0; x < 16; x++) {
-                    const column = sample.columns[z * 16 + x];
-                    const px = originX + x * block;
-                    const py = originY + z * block;
-                    ctx.fillStyle = column ? column.color : '#f7f3ea';
-                    ctx.fillRect(px, py, Math.max(block, 1), Math.max(block, 1));
-                    hits.push({
-                        px: px,
-                        py: py,
-                        w: block,
-                        h: block,
-                        x: chunk.x * 16 + x,
-                        z: chunk.z * 16 + z,
-                        column: column,
-                        chunk: chunk,
-                    });
+            } else {
+                const block = cell / 16;
+                for (let z = 0; z < 16; z++) {
+                    for (let x = 0; x < 16; x++) {
+                        const column = sample.columns[z * 16 + x];
+                        const px = originX + x * block;
+                        const py = originY + z * block;
+                        ctx.fillStyle = column ? column.color : '#f7f3ea';
+                        ctx.fillRect(px, py, Math.max(block, 1), Math.max(block, 1));
+                        hits.push({
+                            px: px,
+                            py: py,
+                            w: block,
+                            h: block,
+                            x: chunk.x * 16 + x,
+                            z: chunk.z * 16 + z,
+                            column: column,
+                            chunk: chunk,
+                        });
+                    }
                 }
             }
-        });
+            if ((i & 7) === 7 || i === list.length - 1) {
+                showProgress({ stage: '地表', done: i + 1, total: list.length, chunks: list.length });
+                caption.textContent = MCBE.LevelDB.describeProgress({ stage: '地表', done: i + 1, total: list.length });
+                await new Promise(function (resolve) { setTimeout(resolve, 0); });
+            }
+        }
+        if (token !== colorToken || result.dim !== dim) return;
         const pins = result.units.filter(function (unit) {
             return unit.coord && (unit.dimension == null || unit.dimension === result.dim)
                 && (unit.category === 'sign' || unit.category === 'book' || unit.category === 'npc');
@@ -429,9 +485,10 @@
             ctx.fillStyle = mark.kind === 'player' ? '#2f6f4e' : '#2458a6';
             ctx.fillRect(px - 3, py - 3, 6, 6);
         });
-        result.viewMap = { mode: 'world', minX: minX, minZ: minZ, cell: cell, block: cell / 16 };
         paintUserMarkers();
         caption.textContent = '地表：' + list.length + ' 个区块，其中 ' + uncolored + ' 个未能上色（留空）。文字钉在告示牌、成书和 NPC 上。';
+        if (token === colorToken) finishLoad();
+        }
     }
 
     function markerPixel(x, z) {

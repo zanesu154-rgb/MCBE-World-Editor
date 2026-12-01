@@ -207,7 +207,7 @@
         throw new Error('不支持的压缩类型 ' + ctype);
     }
 
-    async function readTable(bytes, onEntry) {
+    async function readTable(bytes, onEntry, onBlock) {
         let p = bytes.length - 48;
         [, p] = readVarint(bytes, p);
         [, p] = readVarint(bytes, p);
@@ -216,6 +216,7 @@
         [offset, p] = readVarint(bytes, p);
         [size, p] = readVarint(bytes, p);
         const index = blockEntries(await readBlock(bytes, offset, size));
+        if (onBlock) onBlock(0, index.length);
         for (let i = 0; i < index.length; i++) {
             let q = 0;
             let o;
@@ -228,8 +229,30 @@
                 const userKey = ik.subarray(0, ik.length - 8);
                 const tag = u64(ik, ik.length - 8);
                 onEntry(userKey, tag >> 8n, Number(tag & 0xffn), entries[j].value);
+                if (onBlock && (j & 511) === 511) onBlock(i, index.length);
             }
+            if (onBlock) onBlock(i + 1, index.length);
+            await new Promise(function (resolve) { setTimeout(resolve, 0); });
         }
+    }
+
+    function describeProgress(info) {
+        const names = {
+            '打开': '打开文件',
+            '开始': '准备读取',
+            '数据表': '读取数据表',
+            '日志': '读取日志',
+            '文字': '整理文字',
+            '地表': '绘制地表',
+            '完成': '完成',
+        };
+        const stage = names[info.stage] || info.stage || '读取';
+        const keys = info.keys || 0;
+        const chunks = info.chunks || 0;
+        if (info.total == null) return stage + '：已看到 ' + keys + ' 个键，' + chunks + ' 个区块';
+        if (info.stage === '地表') return stage + '：' + (info.done || 0) + ' / ' + info.total + ' 个区块';
+        if (info.stage === '文字') return stage + '：' + (info.done || 0) + ' / ' + info.total + ' 条记录';
+        return stage + '：' + (info.done || 0) + ' / ' + info.total + '，已看到 ' + keys + ' 个键，' + chunks + ' 个区块';
     }
 
     /**
@@ -247,7 +270,12 @@
             }
             if (onProgress) onProgress(info);
         }
-        tick({ stage: '开始', done: 0, total: files.size });
+        let keysSeen = 0;
+        const columnRefs = new Map();
+        function snapshot(stage, done, total) {
+            tick({ stage: stage, done: done, total: total, keys: keysSeen, chunks: columnRefs.size });
+        }
+        snapshot('开始', 0, null);
         const currentBytes = files.get('CURRENT');
         if (!currentBytes) throw new Error('db/CURRENT 缺失');
         const current = new TextDecoder().decode(currentBytes).trim();
@@ -259,12 +287,22 @@
         let maxSeq = man.lastSeq;
 
         function put(key, seq, type, value) {
+            keysSeen++;
             if (seq > maxSeq) maxSeq = seq;
             const chunk = chunkFromKey(key);
             if (chunk) {
                 const id = hex(key);
                 const prev = chunkLatest.get(id);
-                if (!prev || seq > prev.seq) chunkLatest.set(id, { seq: seq, type: type, chunk: chunk });
+                if (!prev || seq > prev.seq) {
+                    if (prev && prev.type === 1) {
+                        const left = (columnRefs.get(prev.columnId) || 1) - 1;
+                        if (left <= 0) columnRefs.delete(prev.columnId);
+                        else columnRefs.set(prev.columnId, left);
+                    }
+                    const columnId = chunk.dim + ':' + chunk.x + ':' + chunk.z;
+                    chunkLatest.set(id, { seq: seq, type: type, chunk: chunk, columnId: columnId });
+                    if (type === 1) columnRefs.set(columnId, (columnRefs.get(columnId) || 0) + 1);
+                }
                 const terrain = terrainFromKey(key, chunk);
                 if (terrain) {
                     const old = terrainLatest.get(id);
@@ -293,14 +331,13 @@
 
         const tableNums = Array.from(man.files.keys());
         for (let t = 0; t < tableNums.length; t++) {
-            tick({ stage: '数据表', done: t, total: tableNums.length + 1 });
             await new Promise(function (resolve) { setTimeout(resolve, 0); });
             const num = tableNums[t];
             const name = String(num).padStart(6, '0') + '.ldb';
             const alt = String(num).padStart(6, '0') + '.sst';
             const table = files.get(name) || files.get(alt);
             if (!table) throw new Error('缺少数据文件 ' + name);
-            await readTable(table, put);
+            await readTable(table, put, function (done, total) { snapshot('数据表', done, total); });
         }
 
         const logs = [];
@@ -312,16 +349,25 @@
         });
         logs.sort(function (a, b) { return a[0] - b[0]; });
         for (let i = 0; i < logs.length; i++) {
-            tick({ stage: '日志', done: tableNums.length + i, total: tableNums.length + logs.length });
+            snapshot('日志', keysSeen, null);
             await new Promise(function (resolve) { setTimeout(resolve, 0); });
-            readLog(files.get(logs[i][1])).records.forEach(function (rec) {
-                parseWriteBatch(rec).forEach(function (op) {
+            const records = readLog(files.get(logs[i][1])).records;
+            for (let r = 0; r < records.length; r++) {
+                const ops = parseWriteBatch(records[r]);
+                for (let k = 0; k < ops.length; k++) {
+                    const op = ops[k];
                     put(op.key, op.seq, op.type, op.value);
-                });
-            });
+                    if ((keysSeen & 255) === 0) snapshot('日志', keysSeen, null);
+                }
+                if ((r & 7) === 7) {
+                    snapshot('日志', keysSeen, null);
+                    await new Promise(function (resolve) { setTimeout(resolve, 0); });
+                }
+            }
+            snapshot('日志', keysSeen, null);
         }
 
-        tick({ stage: '完成', done: tableNums.length + logs.length, total: tableNums.length + logs.length });
+        snapshot('完成', keysSeen, keysSeen || null);
         const live = [];
         latest.forEach(function (e) { if (e.type === 1) live.push(e); });
         const chunks = [];
@@ -468,5 +514,5 @@
         }
     }
 
-    return { openDb, appendPuts, confirmPuts, chunkFromKey, latin1, sameBytes };
+    return { openDb, appendPuts, confirmPuts, chunkFromKey, describeProgress, latin1, sameBytes };
 });
