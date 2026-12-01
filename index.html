@@ -9,7 +9,7 @@
 <body>
     <header class="top">
         <div>
-            <p class="eyebrow">阶段 2 · 安全写回</p>
+            <p class="eyebrow">阶段 3 · 俯视</p>
             <h1>基岩地图文字索引</h1>
         </div>
         <p class="promise">文件留在这台电脑上，不会上传。下载的是新副本，原文件不会被改。</p>
@@ -22,6 +22,15 @@
         </section>
         <p id="status" class="status" role="status"></p>
         <section id="summary" class="summary" hidden></section>
+        <section id="view" class="view" hidden>
+            <div class="view-head">
+                <p id="view-caption"></p>
+                <div id="dims" class="filters"></div>
+                <button id="clear-focus" type="button" hidden>显示全部文字</button>
+            </div>
+            <canvas id="map" width="320" height="180"></canvas>
+            <p id="hover" class="note"></p>
+        </section>
         <section id="tools" class="tools" hidden>
             <div id="filters" class="filters"></div>
             <input id="q" type="search" placeholder="搜索文字、坐标或位置" autocomplete="off">
@@ -45,6 +54,7 @@
     <script src="src/nbt.js"></script>
     <script src="src/leveldb.js"></script>
     <script src="src/zip.js"></script>
+    <script src="src/overview.js"></script>
     <script src="src/text-index.js"></script>
     <script src="src/save.js"></script>
     <script src="src/open.js"></script>

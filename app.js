@@ -9,8 +9,15 @@
     const drop = document.getElementById('drop');
     const fileInput = document.getElementById('file');
     const save = document.getElementById('save');
+    const view = document.getElementById('view');
+    const caption = document.getElementById('view-caption');
+    const dims = document.getElementById('dims');
+    const clearFocus = document.getElementById('clear-focus');
+    const canvas = document.getElementById('map');
+    const hover = document.getElementById('hover');
     let result = null;
     let active = 'all';
+    let hits = [];
 
     function setStatus(text) { status.textContent = text; }
 
@@ -43,6 +50,14 @@
         const query = q.value.trim().toLowerCase();
         return result.units.filter(function (unit) {
             if (active !== 'all' && unit.categoryLabel !== active) return false;
+            if (result.focus && result.focus.kind === 'cell') {
+                if (!unit.coord || unit.coord.x !== result.focus.x || unit.coord.z !== result.focus.z) return false;
+            }
+            if (result.focus && result.focus.kind === 'chunk') {
+                if (!unit.coord) return false;
+                if (Math.floor(unit.coord.x / 16) !== result.focus.cx || Math.floor(unit.coord.z / 16) !== result.focus.cz) return false;
+                if (unit.dimension != null && unit.dimension !== result.focus.dim) return false;
+            }
             if (!query) return true;
             return [unit.categoryLabel, unit.where, unit.coordText, unit.dimensionLabel, unit.text, unit.face]
                 .join('\n').toLowerCase().includes(query);
@@ -57,7 +72,7 @@
             const cell = document.createElement('td');
             cell.colSpan = 4;
             cell.className = 'empty';
-            cell.textContent = '没有找到告示牌、成书、NPC、命令或其它列出的文字。';
+            cell.textContent = result.focus ? '这一格没有列出的文字。' : '没有找到告示牌、成书、NPC、命令或其它列出的文字。';
             row.appendChild(cell);
             body.appendChild(row);
             return;
@@ -101,6 +116,8 @@
 
     function show(indexed) {
         result = indexed;
+        result.focus = null;
+        result.dim = 0;
         active = 'all';
         q.value = '';
         const bits = [indexed.kind === 'structure' ? '结构' : '世界', indexed.name, indexed.units.length + ' 条文字'];
@@ -124,6 +141,7 @@
         });
         tools.hidden = false;
         save.hidden = false;
+        drawView();
         refreshSave();
         renderFilters();
         renderRows();
@@ -150,6 +168,7 @@
         summary.hidden = true;
         tools.hidden = true;
         save.hidden = true;
+        view.hidden = true;
         body.replaceChildren();
         try {
             const bytes = new Uint8Array(await file.arrayBuffer());
@@ -158,6 +177,170 @@
             setStatus(e.message || String(e));
         }
     }
+
+    function paintCell(x, z, color, bounds, cell) {
+        const ctx = canvas.getContext('2d');
+        const px = (x - bounds.minX) * cell;
+        const py = (z - bounds.minZ) * cell;
+        ctx.fillStyle = color;
+        ctx.fillRect(px, py, Math.max(cell - 1, 1), Math.max(cell - 1, 1));
+        hits.push({ px: px, py: py, w: cell, h: cell, x: x, z: z });
+    }
+
+    function drawView() {
+        view.hidden = false;
+        clearFocus.hidden = !result.focus;
+        hits = [];
+        const ctx = canvas.getContext('2d');
+        if (result.grid) {
+            dims.innerHTML = '';
+            const grid = result.grid;
+            const cols = Math.max(grid.maxX - grid.minX + 1, 1);
+            const rows = Math.max(grid.maxZ - grid.minZ + 1, 1);
+            if (cols > 400 || rows > 400) {
+                caption.textContent = '结构太大，这一阶段不把整张俯视画出来。';
+                canvas.width = 320;
+                canvas.height = 80;
+                ctx.fillStyle = '#ebe4d8';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                return;
+            }
+            const cell = Math.max(8, Math.min(28, Math.floor(560 / Math.max(cols, rows))));
+            canvas.width = cols * cell;
+            canvas.height = rows * cell;
+            ctx.fillStyle = '#ebe4d8';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            const known = new Map();
+            grid.cells.forEach(function (block) { known.set(block.x + ',' + block.z, block); });
+            for (let x = grid.minX; x <= grid.maxX; x++) {
+                for (let z = grid.minZ; z <= grid.maxZ; z++) {
+                    const block = known.get(x + ',' + z);
+                    paintCell(x, z, block ? block.color : '#f7f3ea', grid, cell);
+                    hits[hits.length - 1].block = block || null;
+                }
+            }
+            const dots = new Map();
+            result.units.forEach(function (unit) {
+                if (!unit.coord) return;
+                const key = unit.coord.x + ',' + unit.coord.z;
+                if (!dots.has(key)) dots.set(key, []);
+                dots.get(key).push(unit);
+            });
+            dots.forEach(function (list, key) {
+                const parts = key.split(',');
+                const px = (Number(parts[0]) - grid.minX) * cell + cell / 2;
+                const py = (Number(parts[1]) - grid.minZ) * cell + cell / 2;
+                ctx.fillStyle = '#8c3d2a';
+                ctx.beginPath();
+                ctx.arc(px, py, Math.max(3, cell / 5), 0, Math.PI * 2);
+                ctx.fill();
+                hits.push({ px: px - 6, py: py - 6, w: 12, h: 12, x: Number(parts[0]), z: Number(parts[1]), text: list.length });
+            });
+            caption.textContent = grid.origin
+                ? '结构俯视（第一层非空气）。格子是结构内坐标。世界原点 ' + grid.origin.x + ', ' + grid.origin.y + ', ' + grid.origin.z + '。'
+                : '结构俯视。没有世界坐标，原点是结构内 (0, 0)。';
+            return;
+        }
+        const present = new Set();
+        (result.chunks || []).forEach(function (chunk) { present.add(chunk.dim); });
+        (result.markers || []).forEach(function (mark) { present.add(mark.dim); });
+        const dimIds = Array.from(present);
+        if (!dimIds.length) dimIds.push(0);
+        if (dimIds.indexOf(result.dim) < 0) result.dim = dimIds[0];
+        dims.innerHTML = '';
+        dimIds.forEach(function (dim) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = dim === 0 ? '主世界' : dim === 1 ? '下界' : dim === 2 ? '末地' : '维度 ' + dim;
+            button.setAttribute('aria-pressed', String(dim === result.dim));
+            button.addEventListener('click', function () { result.dim = dim; result.focus = null; drawView(); renderRows(); });
+            dims.appendChild(button);
+        });
+        const list = (result.chunks || []).filter(function (chunk) { return chunk.dim === result.dim; });
+        if (!list.length) {
+            caption.textContent = '这个维度没有已保存的区块。还没有地表颜色。';
+            canvas.width = 320;
+            canvas.height = 80;
+            ctx.fillStyle = '#ebe4d8';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            return;
+        }
+        let minX = list[0].x;
+        let maxX = list[0].x;
+        let minZ = list[0].z;
+        let maxZ = list[0].z;
+        list.forEach(function (chunk) {
+            minX = Math.min(minX, chunk.x);
+            maxX = Math.max(maxX, chunk.x);
+            minZ = Math.min(minZ, chunk.z);
+            maxZ = Math.max(maxZ, chunk.z);
+        });
+        const cols = maxX - minX + 1;
+        const rows = maxZ - minZ + 1;
+        if (cols > 800 || rows > 800) {
+            caption.textContent = '已保存 ' + list.length + ' 个区块，跨度太大，这一阶段不铺开整张范围图。';
+            canvas.width = 320;
+            canvas.height = 80;
+            return;
+        }
+        const cell = Math.max(4, Math.min(18, Math.floor(640 / Math.max(cols, rows))));
+        canvas.width = cols * cell;
+        canvas.height = rows * cell;
+        ctx.fillStyle = '#ebe4d8';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const bounds = { minX: minX, maxX: maxX, minZ: minZ, maxZ: maxZ };
+        list.forEach(function (chunk) {
+            paintCell(chunk.x, chunk.z, '#7f97ab', bounds, cell);
+            hits[hits.length - 1].chunk = chunk;
+        });
+        (result.markers || []).filter(function (mark) { return mark.dim === result.dim; }).forEach(function (mark) {
+            const cx = Math.floor(mark.x / 16);
+            const cz = Math.floor(mark.z / 16);
+            const px = (cx - minX) * cell + cell / 2;
+            const py = (cz - minZ) * cell + cell / 2;
+            ctx.fillStyle = mark.kind === 'player' ? '#2f6f4e' : '#8c3d2a';
+            ctx.fillRect(px - 3, py - 3, 6, 6);
+        });
+        caption.textContent = '已保存范围：' + list.length + ' 个区块。只根据键的位置，没有地表颜色。';
+    }
+
+    function hitAt(event) {
+        const rect = canvas.getBoundingClientRect();
+        const x = (event.clientX - rect.left) * (canvas.width / rect.width);
+        const y = (event.clientY - rect.top) * (canvas.height / rect.height);
+        for (let i = hits.length - 1; i >= 0; i--) {
+            const hit = hits[i];
+            if (x >= hit.px && y >= hit.py && x < hit.px + hit.w && y < hit.py + hit.h) return hit;
+        }
+        return null;
+    }
+
+    canvas.addEventListener('mousemove', function (event) {
+        const hit = hitAt(event);
+        if (!hit) { hover.textContent = ''; return; }
+        if (hit.block) {
+            hover.textContent = hit.block.name + (hit.block.states ? '（' + hit.block.states + '）' : '') + ' · ' + hit.x + ', ' + hit.block.y + ', ' + hit.z;
+        } else if (hit.chunk) {
+            hover.textContent = '区块 ' + hit.chunk.x + ', ' + hit.chunk.z + ' · 方块约 ' + (hit.chunk.x * 16) + ', ' + (hit.chunk.z * 16);
+        } else if (result.grid) {
+            hover.textContent = '结构内 ' + hit.x + ', ' + hit.z + (hit.text ? ' · ' + hit.text + ' 条文字' : ' · 空');
+        } else hover.textContent = '';
+    });
+    canvas.addEventListener('click', function (event) {
+        const hit = hitAt(event);
+        if (!hit || !result) return;
+        if (hit.chunk) result.focus = { kind: 'chunk', dim: hit.chunk.dim, cx: hit.chunk.x, cz: hit.chunk.z };
+        else result.focus = { kind: 'cell', x: hit.x, z: hit.z };
+        clearFocus.hidden = false;
+        renderRows();
+        document.getElementById('list').scrollIntoView({ block: 'nearest' });
+    });
+    clearFocus.addEventListener('click', function () {
+        if (!result) return;
+        result.focus = null;
+        clearFocus.hidden = true;
+        renderRows();
+    });
 
     save.addEventListener('click', async function () {
         if (!result) return;

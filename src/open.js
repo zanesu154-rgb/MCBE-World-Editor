@@ -8,12 +8,13 @@
             Zip: require('./zip'),
             TextIndex: require('./text-index'),
             Save: require('./save'),
+            Overview: require('./overview'),
         }
         : root.MCBE;
-    const api = factory(deps.NBT, deps.LevelDB, deps.Zip, deps.TextIndex, deps.Save);
+    const api = factory(deps.NBT, deps.LevelDB, deps.Zip, deps.TextIndex, deps.Save, deps.Overview);
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.MCBE.openBuffer = api.openBuffer;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (NBT, LevelDB, Zip, TextIndex, Save) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (NBT, LevelDB, Zip, TextIndex, Save, Overview) {
     'use strict';
 
     function shortestLevelDat(files) {
@@ -74,6 +75,9 @@
         indexed.rootDir = rootDir;
         indexed.fileName = sourceName;
         indexed.dbInfo = db.info;
+        indexed.chunks = db.chunks || [];
+        indexed.markers = Overview.markers(levelRecord.tags, records);
+        indexed.grid = null;
         indexed.edit = function (id, text) { return TextIndex.edit(indexed.units, id, text); };
         indexed.build = function () { return Save.build(indexed); };
         indexed.db = db.info;
@@ -94,6 +98,9 @@
             const record = { tags: tags, dirty: false, key: null };
             const indexed = TextIndex.indexStructureTags(tags, name, record);
             indexed.fileName = fileName.replace(/^.*[\\/]/, '');
+            indexed.chunks = [];
+            indexed.markers = [];
+            indexed.grid = Overview.expandGrid(Overview.structureGrid(tags), indexed.units);
             indexed.edit = function (id, text) { return TextIndex.edit(indexed.units, id, text); };
             indexed.build = function () { return Save.build(indexed); };
             return indexed;
