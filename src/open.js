@@ -26,7 +26,7 @@
         return best;
     }
 
-    async function openWorldFiles(files, sourceName) {
+    async function openWorldFiles(files, sourceName, options) {
         const levelPath = shortestLevelDat(files);
         if (!levelPath) throw new Error('没有找到 level.dat，这不是世界存档');
         const rootDir = levelPath.replace(/level\.dat$/, '');
@@ -44,7 +44,7 @@
             const text = new TextDecoder().decode(levelNameFile).trim();
             if (text) levelName = text;
         }
-        const db = await LevelDB.openDb(dbFiles, TextIndex.wantKey);
+        const db = await LevelDB.openDb(dbFiles, TextIndex.wantKey, options);
         const records = [];
         db.entries().forEach(function (entry) {
             const rec = { key: entry.key, value: entry.value, tags: [] };
@@ -88,7 +88,9 @@
         return indexed;
     }
 
-    async function openBuffer(fileName, bytes) {
+    async function openBuffer(fileName, bytes, options) {
+        if (options && options.signal && options.signal.aborted) throw new Error('已取消');
+        if (options && options.onProgress) options.onProgress({ stage: '打开', done: 0, total: 1 });
         const lower = fileName.toLowerCase();
         if (lower.endsWith('.mcstructure')) {
             let tags;
@@ -107,7 +109,7 @@
             return indexed;
         }
         const files = await Zip.unzip(bytes);
-        return openWorldFiles(files, fileName.replace(/^.*[\\/]/, ''));
+        return openWorldFiles(files, fileName.replace(/^.*[\\/]/, ''), options);
     }
 
     return { openBuffer, openWorldFiles };

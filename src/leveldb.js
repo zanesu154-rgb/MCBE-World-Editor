@@ -236,7 +236,18 @@
      * @param {Map<string, Uint8Array>} files db/ filenames, no directory prefix
      * @param {(key: Uint8Array) => boolean} [filter]
      */
-    async function openDb(files, filter) {
+    async function openDb(files, filter, options) {
+        const signal = options && options.signal;
+        const onProgress = options && options.onProgress;
+        function tick(info) {
+            if (signal && signal.aborted) {
+                const error = new Error('已取消');
+                error.name = 'AbortError';
+                throw error;
+            }
+            if (onProgress) onProgress(info);
+        }
+        tick({ stage: '开始', done: 0, total: files.size });
         const currentBytes = files.get('CURRENT');
         if (!currentBytes) throw new Error('db/CURRENT 缺失');
         const current = new TextDecoder().decode(currentBytes).trim();
@@ -280,7 +291,11 @@
             }
         }
 
-        for (const num of man.files.keys()) {
+        const tableNums = Array.from(man.files.keys());
+        for (let t = 0; t < tableNums.length; t++) {
+            tick({ stage: '数据表', done: t, total: tableNums.length + 1 });
+            await new Promise(function (resolve) { setTimeout(resolve, 0); });
+            const num = tableNums[t];
             const name = String(num).padStart(6, '0') + '.ldb';
             const alt = String(num).padStart(6, '0') + '.sst';
             const table = files.get(name) || files.get(alt);
@@ -297,6 +312,8 @@
         });
         logs.sort(function (a, b) { return a[0] - b[0]; });
         for (let i = 0; i < logs.length; i++) {
+            tick({ stage: '日志', done: tableNums.length + i, total: tableNums.length + logs.length });
+            await new Promise(function (resolve) { setTimeout(resolve, 0); });
             readLog(files.get(logs[i][1])).records.forEach(function (rec) {
                 parseWriteBatch(rec).forEach(function (op) {
                     put(op.key, op.seq, op.type, op.value);
@@ -304,6 +321,7 @@
             });
         }
 
+        tick({ stage: '完成', done: tableNums.length + logs.length, total: tableNums.length + logs.length });
         const live = [];
         latest.forEach(function (e) { if (e.type === 1) live.push(e); });
         const chunks = [];

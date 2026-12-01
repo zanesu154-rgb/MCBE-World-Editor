@@ -285,7 +285,8 @@ test('samples the top non-air block and leaves a broken chunk blank', async func
     assert.equal(decoded.palette[0].name, 'minecraft:grass_block');
     const version9 = Buffer.concat([Buffer.from([9, 1]), grass.subarray(1)]);
     assert.equal(Subchunk.decodeSubchunk(version9).palette[0].name, 'minecraft:grass_block');
-    assert.throws(function () { Subchunk.decodeSubchunk(Buffer.from([1, 0, 0])); }, /版本/);
+    assert.throws(function () { Subchunk.decodeSubchunk(Buffer.from([1, 0, 0])); }, /太短/);
+    assert.throws(function () { Subchunk.decodeSubchunk(Buffer.from([3, 0, 0])); }, /版本/);
 
     const sign = build.root([
         build.S('id', 'Sign'), build.I('x', 0), build.I('y', 79), build.I('z', 0),
@@ -353,6 +354,55 @@ test('markers stay local and png stays within the side limit', async function ()
     const view = new DataView(image.buffer, image.byteOffset, image.byteLength);
     assert.equal(view.getUint32(16), 2);
     assert.equal(view.getUint32(20), 1);
+});
+
+test('an old numeric subchunk can be colored and its sign can still be edited', async function () {
+    const Subchunk = require('../src/subchunk');
+    const legacy = Buffer.alloc(1 + 4096);
+    legacy[0] = 1;
+    legacy.fill(1, 1);
+    const decoded = Subchunk.decodeSubchunk(legacy);
+    assert.equal(decoded.legacy, true);
+    const group = { version: 8, parts: new Map([[2, legacy]]) };
+    const surface = Subchunk.sample(group, 0);
+    assert.equal(surface.columns[0].name, 'minecraft:stone');
+    assert.equal(surface.columns[0].y, 47);
+    const sign = build.root([
+        build.S('id', 'Sign'), build.I('x', 1), build.I('y', 47), build.I('z', 1),
+        build.C('FrontText', [build.S('Text', '旧档告示')]),
+    ]);
+    const zipped = build.zipStored([
+        { name: 'level.dat', data: build.levelDat('旧档') },
+        { name: 'db/CURRENT', data: Buffer.from('MANIFEST-000001\n') },
+        { name: 'db/MANIFEST-000001', data: build.manifest(1) },
+        { name: 'db/000001.log', data: build.logRecord(build.writeBatch(1, [
+            { key: build.concat([build.i32(0), build.i32(0), Buffer.from([44])]), value: Buffer.from([8]) },
+            { key: build.concat([build.i32(0), build.i32(0), Buffer.from([47, 2])]), value: legacy },
+            { key: build.concat([build.i32(0), build.i32(0), Buffer.from([49])]), value: sign },
+        ])) },
+    ]);
+    const session = await openBuffer('legacy.mcworld', zipped);
+    session.edit(textOf(session, 'sign', '旧档告示').id, '改过的旧档');
+    const built = await session.build();
+    const again = await openBuffer(built.name, built.bytes);
+    assert.equal(textOf(again, 'sign', '改过的旧档').text, '改过的旧档');
+});
+
+test('a cancelled key scan does not return a partial world', async function () {
+    const LevelDB = require('../src/leveldb');
+    const files = new Map([
+        ['CURRENT', Buffer.from('MANIFEST-000001\n')],
+        ['MANIFEST-000001', build.manifest(1)],
+        ['000001.log', build.logRecord(build.writeBatch(1, [
+            { key: build.concat([build.i32(0), build.i32(0), Buffer.from([49])]), value: Buffer.from([1]) },
+        ]))],
+    ]);
+    const stopped = new AbortController();
+    stopped.abort();
+    await assert.rejects(LevelDB.openDb(files, function () { return true; }, { signal: stopped.signal }), /已取消/);
+    let stages = 0;
+    await LevelDB.openDb(files, function () { return false; }, { onProgress: function () { stages++; } });
+    assert.ok(stages >= 2);
 });
 
 test('reads a zlib compressed table block', async function () {
