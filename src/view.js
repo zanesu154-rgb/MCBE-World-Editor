@@ -27,5 +27,27 @@
         };
     }
 
-    return { zoomAt, pan };
+    /* Grid spacing follows Blocktopograph's tile edges: a line every
+       1, 2, 4, 8, or 16 chunks, chosen from how large a block is on
+       screen. The line stays about one pixel until the view is close,
+       then thickens. A lighter line per block waits until a block is
+       large enough to see on its own. */
+    function gridForZoom(pixelsPerBlock) {
+        const block = Math.max(Number(pixelsPerBlock) || 0, 0);
+        const chunk = block * 16;
+        let chunkStep = 1;
+        if (chunk < 3) chunkStep = 16;
+        else if (chunk < 6) chunkStep = 8;
+        else if (chunk < 12) chunkStep = 4;
+        else if (chunk < 24) chunkStep = 2;
+        const screenWeight = chunk >= 48 ? Math.min(2.5, chunk / 48) : 1;
+        return {
+            chunkStep: chunkStep,
+            screenWeight: screenWeight,
+            blockGrid: block >= 8,
+            blockWeight: 1,
+        };
+    }
+
+    return { zoomAt, pan, gridForZoom };
 });
