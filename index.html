@@ -9,7 +9,7 @@
 <body>
     <header class="top">
         <div>
-            <p class="eyebrow">阶段 4 · 地表</p>
+            <p class="eyebrow">阶段 5 · 标记与导出</p>
             <h1>基岩地图文字索引</h1>
         </div>
         <p class="promise">文件留在这台电脑上，不会上传。下载的是新副本，原文件不会被改。</p>
@@ -30,6 +30,22 @@
             </div>
             <canvas id="map" width="320" height="180"></canvas>
             <p id="hover" class="note"></p>
+            <div id="marker-box" class="marker-box">
+                <input id="marker-name" placeholder="标记名称" autocomplete="off">
+                <input id="marker-x" inputmode="numeric" placeholder="X" autocomplete="off">
+                <input id="marker-z" inputmode="numeric" placeholder="Z" autocomplete="off">
+                <button id="marker-add" type="button">添加标记</button>
+                <input id="marker-q" type="search" placeholder="搜索标记，回车跳转" autocomplete="off">
+                <ul id="marker-list"></ul>
+            </div>
+            <div class="export-box">
+                <input id="png-x1" inputmode="numeric" placeholder="角 1 X" autocomplete="off">
+                <input id="png-z1" inputmode="numeric" placeholder="角 1 Z" autocomplete="off">
+                <input id="png-x2" inputmode="numeric" placeholder="角 2 X" autocomplete="off">
+                <input id="png-z2" inputmode="numeric" placeholder="角 2 Z" autocomplete="off">
+                <button id="png" type="button">导出地表 PNG</button>
+                <button id="csv" type="button">下载文字清单</button>
+            </div>
         </section>
         <section id="tools" class="tools" hidden>
             <div id="filters" class="filters"></div>
@@ -56,6 +72,8 @@
     <script src="src/zip.js"></script>
     <script src="src/overview.js"></script>
     <script src="src/subchunk.js"></script>
+    <script src="src/markers.js"></script>
+    <script src="src/export.js"></script>
     <script src="src/text-index.js"></script>
     <script src="src/save.js"></script>
     <script src="src/open.js"></script>
