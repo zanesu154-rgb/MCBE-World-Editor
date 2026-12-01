@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>基岩地图文字索引</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="top">
+        <div>
+            <p class="eyebrow">阶段 1 · 只读</p>
+            <h1>基岩地图文字索引</h1>
+        </div>
+        <p class="promise">文件留在这台电脑上。不会上传，也不会被修改。</p>
+    </header>
+    <main>
+        <section class="drop" id="drop">
+            <input id="file" type="file" accept=".mcworld,.mctemplate,.mcstructure,.zip">
+            <label for="file">选择 .mcworld、.mctemplate 或 .mcstructure</label>
+            <p>也可以把文件拖到这里。</p>
+        </section>
+        <p id="status" class="status" role="status"></p>
+        <section id="summary" class="summary" hidden></section>
+        <section id="tools" class="tools" hidden>
+            <div id="filters" class="filters"></div>
+            <input id="q" type="search" placeholder="搜索文字、坐标或位置" autocomplete="off">
+        </section>
+        <div class="table-wrap">
+            <table id="list">
+                <thead>
+                    <tr>
+                        <th>种类</th>
+                        <th>位置</th>
+                        <th>坐标</th>
+                        <th>文字</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </main>
+    <script src="src/inflate.js"></script>
+    <script src="src/nbt.js"></script>
+    <script src="src/leveldb.js"></script>
+    <script src="src/zip.js"></script>
+    <script src="src/text-index.js"></script>
+    <script src="src/open.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

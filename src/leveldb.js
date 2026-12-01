@@ -1,0 +1,278 @@
+/* Read-only Mojang LevelDB.
+ *
+ * On-disk layout is the public LevelDB log + table format. Mojang stores
+ * table blocks with compression type 0 (none), 2 (zlib), or 4 (raw deflate).
+ * The read order — CURRENT, MANIFEST, .ldb tables, then .log replay, keeping
+ * the highest sequence — follows tianji-turn-addon (MIT,
+ * Copyright (c) 2026 zanesu154-rgb). Reimplemented for indexing only.
+ * This module has no write function.
+ */
+(function (root, factory) {
+    const api = factory(root);
+    if (typeof module === 'object' && module.exports) module.exports = api;
+    else (root.MCBE = root.MCBE || {}).LevelDB = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
+    'use strict';
+
+    const BLOCK = 32768;
+    const HEADER = 7;
+    const inflate = (root.MCBE && root.MCBE.inflate) || require('./inflate').inflate;
+
+    function readVarint(bytes, p) {
+        let result = 0;
+        let shift = 0;
+        while (p < bytes.length && shift <= 35) {
+            const byte = bytes[p++];
+            result += (byte & 0x7f) * Math.pow(2, shift);
+            if ((byte & 0x80) === 0) return [result, p];
+            shift += 7;
+        }
+        throw new Error('varint 截断');
+    }
+
+    function u32(bytes, p) {
+        return (bytes[p] | (bytes[p + 1] << 8) | (bytes[p + 2] << 16) | (bytes[p + 3] << 24)) >>> 0;
+    }
+
+    function u64(bytes, p) {
+        return BigInt(u32(bytes, p)) | (BigInt(u32(bytes, p + 4)) << 32n);
+    }
+
+    function latin1(bytes) {
+        let s = '';
+        for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+        return s;
+    }
+
+    function hex(bytes) {
+        let s = '';
+        for (let i = 0; i < bytes.length; i++) s += bytes[i].toString(16).padStart(2, '0');
+        return s;
+    }
+
+    function readLogRecords(bytes) {
+        const records = [];
+        let pending = null;
+        let p = 0;
+        while (p + HEADER <= bytes.length) {
+            const left = BLOCK - (p % BLOCK);
+            if (left < HEADER) { p += left; continue; }
+            const len = bytes[p + 4] | (bytes[p + 5] << 8);
+            const type = bytes[p + 6];
+            if (type === 0 && len === 0) { p += left; continue; }
+            if (p + HEADER + len > bytes.length) break;
+            const data = bytes.subarray(p + HEADER, p + HEADER + len);
+            if (type === 1) records.push(data);
+            else if (type === 2) pending = [data];
+            else if (type === 3) { if (pending) pending.push(data); }
+            else if (type === 4 && pending) {
+                pending.push(data);
+                const total = pending.reduce(function (a, x) { return a + x.length; }, 0);
+                const all = new Uint8Array(total);
+                let o = 0;
+                pending.forEach(function (x) { all.set(x, o); o += x.length; });
+                records.push(all);
+                pending = null;
+            }
+            p += HEADER + len;
+        }
+        return records;
+    }
+
+    function parseWriteBatch(rec) {
+        if (rec.length < 12) return [];
+        const seq = u64(rec, 0);
+        const count = u32(rec, 8);
+        const ops = [];
+        let p = 12;
+        for (let i = 0; i < count && p < rec.length; i++) {
+            const type = rec[p++];
+            let keyLen;
+            [keyLen, p] = readVarint(rec, p);
+            const key = rec.subarray(p, p + keyLen);
+            p += keyLen;
+            let value = null;
+            if (type === 1) {
+                let valueLen;
+                [valueLen, p] = readVarint(rec, p);
+                value = rec.subarray(p, p + valueLen);
+                p += valueLen;
+            }
+            ops.push({ seq: seq + BigInt(i), type: type, key: key, value: value });
+        }
+        return ops;
+    }
+
+    function parseManifest(bytes) {
+        const files = new Map();
+        let logNumber = 0;
+        let prevLogNumber = 0;
+        let lastSeq = 0n;
+        readLogRecords(bytes).forEach(function (rec) {
+            let p = 0;
+            while (p < rec.length) {
+                let tag;
+                [tag, p] = readVarint(rec, p);
+                if (tag === 1) {
+                    let n;
+                    [n, p] = readVarint(rec, p);
+                    p += n;
+                } else if (tag === 2) {
+                    [logNumber, p] = readVarint(rec, p);
+                } else if (tag === 3) {
+                    [, p] = readVarint(rec, p);
+                } else if (tag === 4) {
+                    let v;
+                    [v, p] = readVarint(rec, p);
+                    lastSeq = BigInt(v);
+                } else if (tag === 5) {
+                    let n;
+                    [, p] = readVarint(rec, p);
+                    [n, p] = readVarint(rec, p);
+                    p += n;
+                } else if (tag === 6) {
+                    let num;
+                    [, p] = readVarint(rec, p);
+                    [num, p] = readVarint(rec, p);
+                    files.delete(num);
+                } else if (tag === 7) {
+                    let num;
+                    let n;
+                    [, p] = readVarint(rec, p);
+                    [num, p] = readVarint(rec, p);
+                    [, p] = readVarint(rec, p);
+                    [n, p] = readVarint(rec, p);
+                    p += n;
+                    [n, p] = readVarint(rec, p);
+                    p += n;
+                    files.set(num, true);
+                } else if (tag === 9) {
+                    [prevLogNumber, p] = readVarint(rec, p);
+                } else {
+                    throw new Error('MANIFEST 中未知字段 ' + tag);
+                }
+            }
+        });
+        return { files: files, logNumber: logNumber, prevLogNumber: prevLogNumber, lastSeq: lastSeq };
+    }
+
+    function blockEntries(block) {
+        const restarts = u32(block, block.length - 4);
+        const end = block.length - 4 - restarts * 4;
+        const out = [];
+        let p = 0;
+        let lastKey = new Uint8Array(0);
+        while (p < end) {
+            let shared;
+            let rest;
+            let vlen;
+            [shared, p] = readVarint(block, p);
+            [rest, p] = readVarint(block, p);
+            [vlen, p] = readVarint(block, p);
+            const key = new Uint8Array(shared + rest);
+            key.set(lastKey.subarray(0, shared));
+            key.set(block.subarray(p, p + rest), shared);
+            p += rest;
+            out.push({ key: key, value: block.subarray(p, p + vlen) });
+            p += vlen;
+            lastKey = key;
+        }
+        return out;
+    }
+
+    async function readBlock(bytes, offset, size) {
+        const data = bytes.subarray(offset, offset + size);
+        const ctype = bytes[offset + size];
+        if (ctype === 0) return data;
+        if (ctype === 2) return inflate(data, 'deflate');
+        if (ctype === 4) return inflate(data, 'deflate-raw');
+        throw new Error('不支持的压缩类型 ' + ctype);
+    }
+
+    async function readTable(bytes, onEntry) {
+        let p = bytes.length - 48;
+        [, p] = readVarint(bytes, p);
+        [, p] = readVarint(bytes, p);
+        let offset;
+        let size;
+        [offset, p] = readVarint(bytes, p);
+        [size, p] = readVarint(bytes, p);
+        const index = blockEntries(await readBlock(bytes, offset, size));
+        for (let i = 0; i < index.length; i++) {
+            let q = 0;
+            let o;
+            let s;
+            [o, q] = readVarint(index[i].value, q);
+            [s, q] = readVarint(index[i].value, q);
+            const entries = blockEntries(await readBlock(bytes, o, s));
+            for (let j = 0; j < entries.length; j++) {
+                const ik = entries[j].key;
+                const userKey = ik.subarray(0, ik.length - 8);
+                const tag = u64(ik, ik.length - 8);
+                onEntry(userKey, tag >> 8n, Number(tag & 0xffn), entries[j].value);
+            }
+        }
+    }
+
+    /**
+     * @param {Map<string, Uint8Array>} files db/ filenames, no directory prefix
+     * @param {(key: Uint8Array) => boolean} [filter]
+     */
+    async function openDb(files, filter) {
+        const currentBytes = files.get('CURRENT');
+        if (!currentBytes) throw new Error('db/CURRENT 缺失');
+        const current = new TextDecoder().decode(currentBytes).trim();
+        if (!files.has(current)) throw new Error('找不到 ' + current);
+        const man = parseManifest(files.get(current));
+        const latest = new Map();
+        let maxSeq = man.lastSeq;
+
+        function put(key, seq, type, value) {
+            if (seq > maxSeq) maxSeq = seq;
+            if (filter && !filter(key)) return;
+            const id = hex(key);
+            const old = latest.get(id);
+            if (!old || seq > old.seq) {
+                latest.set(id, {
+                    seq: seq,
+                    type: type,
+                    key: key.slice(),
+                    value: value ? value.slice() : null,
+                });
+            }
+        }
+
+        for (const num of man.files.keys()) {
+            const name = String(num).padStart(6, '0') + '.ldb';
+            const alt = String(num).padStart(6, '0') + '.sst';
+            const table = files.get(name) || files.get(alt);
+            if (!table) throw new Error('缺少数据文件 ' + name);
+            await readTable(table, put);
+        }
+
+        const logs = [];
+        files.forEach(function (_bytes, name) {
+            const m = /^(\d+)\.log$/.exec(name);
+            if (!m) return;
+            const num = parseInt(m[1], 10);
+            if (num >= man.logNumber || (man.prevLogNumber && num === man.prevLogNumber)) logs.push([num, name]);
+        });
+        logs.sort(function (a, b) { return a[0] - b[0]; });
+        for (let i = 0; i < logs.length; i++) {
+            readLogRecords(files.get(logs[i][1])).forEach(function (rec) {
+                parseWriteBatch(rec).forEach(function (op) {
+                    put(op.key, op.seq, op.type, op.value);
+                });
+            });
+        }
+
+        const live = [];
+        latest.forEach(function (e) { if (e.type === 1) live.push(e); });
+        return {
+            info: { manifest: current, tables: man.files.size, keys: live.length, logs: logs.length },
+            entries: function () { return live; },
+        };
+    }
+
+    return { openDb, latin1 };
+});
