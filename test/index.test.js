@@ -263,6 +263,66 @@ test('saved range comes from keys, including a subchunk and another dimension', 
     assert.equal(session.grid, null);
 });
 
+function palette(name) {
+    return build.root([build.S('name', name), build.C('states', []), build.I('version', 17959425)]);
+}
+
+function filledSubchunk(name) {
+    const entry = palette(name);
+    const words = 128;
+    const buf = Buffer.alloc(2 + words * 4 + 4 + entry.length);
+    buf[0] = 8;
+    buf[1] = 1;
+    buf.writeInt32LE(1, 2 + words * 4);
+    entry.copy(buf, 6 + words * 4);
+    return buf;
+}
+
+test('samples the top non-air block and leaves a broken chunk blank', async function () {
+    const Subchunk = require('../src/subchunk');
+    const grass = filledSubchunk('minecraft:grass_block');
+    const decoded = Subchunk.decodeSubchunk(grass);
+    assert.equal(decoded.palette[0].name, 'minecraft:grass_block');
+    const version9 = Buffer.concat([Buffer.from([9, 1]), grass.subarray(1)]);
+    assert.equal(Subchunk.decodeSubchunk(version9).palette[0].name, 'minecraft:grass_block');
+    assert.throws(function () { Subchunk.decodeSubchunk(Buffer.from([1, 0, 0])); }, /版本/);
+
+    const sign = build.root([
+        build.S('id', 'Sign'), build.I('x', 0), build.I('y', 79), build.I('z', 0),
+        build.C('FrontText', [build.S('Text', '钉在草地上')]),
+    ]);
+    const sectionKey = build.concat([build.i32(0), build.i32(0), Buffer.from([47, 8])]);
+    const versionKey = build.concat([build.i32(0), build.i32(0), Buffer.from([44])]);
+    const brokenKey = build.concat([build.i32(3), build.i32(0), Buffer.from([47, 4])]);
+    const bareKey = build.concat([build.i32(4), build.i32(0), Buffer.from([49])]);
+    const zipped = build.zipStored([
+        { name: 'level.dat', data: build.levelDat('地表') },
+        { name: 'db/CURRENT', data: Buffer.from('MANIFEST-000001\n') },
+        { name: 'db/MANIFEST-000001', data: build.manifest(1) },
+        { name: 'db/000001.log', data: build.logRecord(build.writeBatch(1, [
+            { key: versionKey, value: Buffer.from([22]) },
+            { key: sectionKey, value: grass },
+            { key: brokenKey, value: Buffer.from([1, 2, 3]) },
+            { key: bareKey, value: sign },
+            { key: build.concat([build.i32(0), build.i32(0), Buffer.from([49])]), value: sign },
+        ])) },
+    ]);
+    const session = await openBuffer('surface.mcworld', zipped);
+    const cache = new Map();
+    const colored = Subchunk.cachedSample(cache, session.sections, { dim: 0, x: 0, z: 0 });
+    assert.equal(colored.failed, false);
+    assert.equal(colored.columns[0].name, 'minecraft:grass_block');
+    assert.equal(colored.columns[0].y, 79);
+    assert.equal(Subchunk.cachedSample(cache, session.sections, { dim: 0, x: 0, z: 0 }), colored);
+    const broken = Subchunk.cachedSample(cache, session.sections, { dim: 0, x: 3, z: 0 });
+    assert.equal(broken.columns, null);
+    assert.equal(broken.failed, true);
+    const bare = Subchunk.cachedSample(cache, session.sections, { dim: 0, x: 4, z: 0 });
+    assert.equal(bare.columns, null);
+    assert.equal(textOf(session, 'sign', '钉在草地上').coord.y, 79);
+    assert.equal(session.units.some(function (unit) { return unit.category === 'map'; }), false);
+});
+
 test('reads a zlib compressed table block', async function () {
     const key = Buffer.from('k');
     const value = Buffer.from('zlib-ok');

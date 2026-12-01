@@ -52,6 +52,7 @@
             if (active !== 'all' && unit.categoryLabel !== active) return false;
             if (result.focus && result.focus.kind === 'cell') {
                 if (!unit.coord || unit.coord.x !== result.focus.x || unit.coord.z !== result.focus.z) return false;
+                if (result.focus.dim != null && unit.dimension != null && unit.dimension !== result.focus.dim) return false;
             }
             if (result.focus && result.focus.kind === 'chunk') {
                 if (!unit.coord) return false;
@@ -283,25 +284,74 @@
             canvas.height = 80;
             return;
         }
-        const cell = Math.max(4, Math.min(18, Math.floor(640 / Math.max(cols, rows))));
+        const cell = Math.max(16, Math.min(64, Math.floor(640 / Math.max(cols, rows))));
         canvas.width = cols * cell;
         canvas.height = rows * cell;
         ctx.fillStyle = '#ebe4d8';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         const bounds = { minX: minX, maxX: maxX, minZ: minZ, maxZ: maxZ };
+        if (!result.surfaceCache) result.surfaceCache = new Map();
+        let uncolored = 0;
         list.forEach(function (chunk) {
-            paintCell(chunk.x, chunk.z, '#7f97ab', bounds, cell);
-            hits[hits.length - 1].chunk = chunk;
+            const sample = MCBE.Subchunk.cachedSample(result.surfaceCache, result.sections, chunk);
+            const originX = (chunk.x - minX) * cell;
+            const originY = (chunk.z - minZ) * cell;
+            if (!sample.columns) {
+                uncolored++;
+                paintCell(chunk.x, chunk.z, '#f7f3ea', bounds, cell);
+                hits[hits.length - 1].chunk = chunk;
+                return;
+            }
+            const block = cell / 16;
+            for (let z = 0; z < 16; z++) {
+                for (let x = 0; x < 16; x++) {
+                    const column = sample.columns[z * 16 + x];
+                    const px = originX + x * block;
+                    const py = originY + z * block;
+                    ctx.fillStyle = column ? column.color : '#f7f3ea';
+                    ctx.fillRect(px, py, Math.max(block, 1), Math.max(block, 1));
+                    hits.push({
+                        px: px,
+                        py: py,
+                        w: block,
+                        h: block,
+                        x: chunk.x * 16 + x,
+                        z: chunk.z * 16 + z,
+                        column: column,
+                        chunk: chunk,
+                    });
+                }
+            }
+        });
+        const pins = result.units.filter(function (unit) {
+            return unit.coord && (unit.dimension == null || unit.dimension === result.dim)
+                && (unit.category === 'sign' || unit.category === 'book' || unit.category === 'npc');
+        });
+        const grouped = new Map();
+        pins.forEach(function (unit) {
+            const key = unit.coord.x + ',' + unit.coord.z;
+            if (!grouped.has(key)) grouped.set(key, []);
+            grouped.get(key).push(unit);
+        });
+        grouped.forEach(function (group, key) {
+            const parts = key.split(',');
+            const x = Number(parts[0]);
+            const z = Number(parts[1]);
+            const px = (Math.floor(x / 16) - minX) * cell + ((x & 15) + 0.5) * (cell / 16);
+            const py = (Math.floor(z / 16) - minZ) * cell + ((z & 15) + 0.5) * (cell / 16);
+            ctx.fillStyle = '#8c3d2a';
+            ctx.beginPath();
+            ctx.arc(px, py, Math.max(3, cell / 28), 0, Math.PI * 2);
+            ctx.fill();
+            hits.push({ px: px - 5, py: py - 5, w: 10, h: 10, x: x, z: z, pin: group.length, dim: result.dim });
         });
         (result.markers || []).filter(function (mark) { return mark.dim === result.dim; }).forEach(function (mark) {
-            const cx = Math.floor(mark.x / 16);
-            const cz = Math.floor(mark.z / 16);
-            const px = (cx - minX) * cell + cell / 2;
-            const py = (cz - minZ) * cell + cell / 2;
-            ctx.fillStyle = mark.kind === 'player' ? '#2f6f4e' : '#8c3d2a';
+            const px = (Math.floor(mark.x / 16) - minX) * cell + ((mark.x & 15) + 0.5) * (cell / 16);
+            const py = (Math.floor(mark.z / 16) - minZ) * cell + ((mark.z & 15) + 0.5) * (cell / 16);
+            ctx.fillStyle = mark.kind === 'player' ? '#2f6f4e' : '#2458a6';
             ctx.fillRect(px - 3, py - 3, 6, 6);
         });
-        caption.textContent = '已保存范围：' + list.length + ' 个区块。只根据键的位置，没有地表颜色。';
+        caption.textContent = '地表：' + list.length + ' 个区块，其中 ' + uncolored + ' 个未能上色（留空）。文字钉在告示牌、成书和 NPC 上。';
     }
 
     function hitAt(event) {
@@ -318,8 +368,12 @@
     canvas.addEventListener('mousemove', function (event) {
         const hit = hitAt(event);
         if (!hit) { hover.textContent = ''; return; }
-        if (hit.block) {
+        if (hit.column) {
+            hover.textContent = hit.column.name + (hit.column.states ? '（' + hit.column.states + '）' : '') + ' · ' + hit.x + ', ' + hit.column.y + ', ' + hit.z;
+        } else if (hit.block) {
             hover.textContent = hit.block.name + (hit.block.states ? '（' + hit.block.states + '）' : '') + ' · ' + hit.x + ', ' + hit.block.y + ', ' + hit.z;
+        } else if (hit.pin) {
+            hover.textContent = '文字 · ' + hit.x + ', ' + hit.z + ' · ' + hit.pin + ' 条';
         } else if (hit.chunk) {
             hover.textContent = '区块 ' + hit.chunk.x + ', ' + hit.chunk.z + ' · 方块约 ' + (hit.chunk.x * 16) + ', ' + (hit.chunk.z * 16);
         } else if (result.grid) {
@@ -329,7 +383,9 @@
     canvas.addEventListener('click', function (event) {
         const hit = hitAt(event);
         if (!hit || !result) return;
-        if (hit.chunk) result.focus = { kind: 'chunk', dim: hit.chunk.dim, cx: hit.chunk.x, cz: hit.chunk.z };
+        if (hit.pin) result.focus = { kind: 'cell', x: hit.x, z: hit.z, dim: hit.dim };
+        else if (hit.column) result.focus = { kind: 'cell', x: hit.x, z: hit.z, dim: hit.chunk.dim };
+        else if (hit.chunk) result.focus = { kind: 'chunk', dim: hit.chunk.dim, cx: hit.chunk.x, cz: hit.chunk.z };
         else result.focus = { kind: 'cell', x: hit.x, z: hit.z };
         clearFocus.hidden = false;
         renderRows();

@@ -90,14 +90,19 @@
 
     /** Consecutive root tags, as stored in a chunk's block-entity record. */
     function readAll(bytes) {
-        const r = new Reader(bytes);
-        const out = [];
-        while (r.p < bytes.length) {
+        return readRoots(bytes, Infinity, 0).tags;
+    }
+
+    function readRoots(bytes, count, offset) {
+        const r = new Reader(bytes, offset || 0);
+        const tags = [];
+        const limit = count == null ? Infinity : count;
+        while (r.p < bytes.length && tags.length < limit) {
             const tag = readRoot(r);
             if (!tag) break;
-            out.push(tag);
+            tags.push(tag);
         }
-        return out;
+        return { tags: tags, offset: r.p };
     }
 
     function child(compound, name) {
@@ -179,5 +184,5 @@
         }));
     }
 
-    return { T, readAll, writeAll, child, str, num };
+    return { T, readAll, readRoots, writeAll, child, str, num };
 });
