@@ -188,6 +188,15 @@
         return '#' + [r, g, b].map(function (v) { return v.toString(16).padStart(2, '0'); }).join('');
     }
 
+    function dimensionCached(cache, chunks, dim) {
+        let ready = true;
+        (chunks || []).forEach(function (chunk) {
+            if (!chunk || chunk.dim !== dim) return;
+            if (!cache || !cache.has(chunk.dim + ':' + chunk.x + ':' + chunk.z)) ready = false;
+        });
+        return ready;
+    }
+
     function cachedSample(cache, sections, chunk) {
         const id = chunk.dim + ':' + chunk.x + ':' + chunk.z;
         if (cache.has(id)) return cache.get(id);
@@ -204,5 +213,5 @@
         return result;
     }
 
-    return { decodeSubchunk, sample, cachedSample, isAir };
+    return { decodeSubchunk, sample, cachedSample, dimensionCached, isAir };
 });

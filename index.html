@@ -28,13 +28,17 @@
         </div>
         <p class="note">游戏内尚未验收：告示牌正反面、箱子和讲台里的成书、导入结构后的牌子、世界列表里的名字。浏览器测试不能代替进游戏看一眼。</p>
         <section id="summary" class="summary" hidden></section>
+        <div class="workspace">
         <section id="view" class="view" hidden>
             <div class="view-head">
                 <p id="view-caption"></p>
                 <div id="dims" class="filters"></div>
                 <button id="clear-focus" type="button" hidden>显示全部文字</button>
             </div>
-            <canvas id="map" width="320" height="180"></canvas>
+            <p class="note">滚轮缩放。按住 Ctrl 拖动平移。单击仍然选中格子或文字钉。</p>
+            <div id="map-viewport" class="map-viewport">
+                <canvas id="map" width="320" height="180"></canvas>
+            </div>
             <p id="hover" class="note"></p>
             <div id="marker-box" class="marker-box">
                 <input id="marker-name" placeholder="标记名称" autocomplete="off">
@@ -53,23 +57,26 @@
                 <button id="csv" type="button">下载文字清单</button>
             </div>
         </section>
-        <section id="tools" class="tools" hidden>
-            <div id="filters" class="filters"></div>
-            <input id="q" type="search" placeholder="搜索文字、坐标或位置" autocomplete="off">
-            <button id="save" type="button" hidden>下载改过的副本</button>
-        </section>
-        <div class="table-wrap">
-            <table id="list">
-                <thead>
-                    <tr>
-                        <th>种类</th>
-                        <th>位置</th>
-                        <th>坐标</th>
-                        <th>文字</th>
-                    </tr>
-                </thead>
-                <tbody></tbody>
-            </table>
+        <aside id="editor" class="editor-pane" hidden>
+            <section id="tools" class="tools">
+                <div id="filters" class="filters"></div>
+                <input id="q" type="search" placeholder="搜索文字、坐标或位置" autocomplete="off">
+                <button id="save" type="button" hidden>下载改过的副本</button>
+            </section>
+            <div class="table-wrap">
+                <table id="list">
+                    <thead>
+                        <tr>
+                            <th>种类</th>
+                            <th>位置</th>
+                            <th>坐标</th>
+                            <th>文字</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </aside>
         </div>
     </main>
     <script src="src/inflate.js"></script>
@@ -78,6 +85,7 @@
     <script src="src/zip.js"></script>
     <script src="src/overview.js"></script>
     <script src="src/subchunk.js"></script>
+    <script src="src/view.js"></script>
     <script src="src/markers.js"></script>
     <script src="src/export.js"></script>
     <script src="src/text-index.js"></script>
