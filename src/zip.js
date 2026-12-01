@@ -58,5 +58,44 @@
         return files;
     }
 
-    return { unzip };
+    function u16b(n) { const b = new Uint8Array(2); new DataView(b.buffer).setUint16(0, n, true); return b; }
+    function u32b(n) { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; }
+    function join(parts) {
+        let n = 0;
+        parts.forEach(function (p) { n += p.length; });
+        const out = new Uint8Array(n);
+        let o = 0;
+        parts.forEach(function (p) { out.set(p, o); o += p.length; });
+        return out;
+    }
+
+    /** New archive. Stored entries only; the original file is not modified. */
+    function pack(files) {
+        const locals = [];
+        const centrals = [];
+        let offset = 0;
+        files.forEach(function (data, name) {
+            const nameBytes = new TextEncoder().encode(name);
+            const local = join([
+                u32b(0x04034b50), u16b(20), u16b(0), u16b(0), u16b(0), u16b(0),
+                u32b(0), u32b(data.length), u32b(data.length), u16b(nameBytes.length), u16b(0), nameBytes, data,
+            ]);
+            const central = join([
+                u32b(0x02014b50), u16b(20), u16b(20), u16b(0), u16b(0), u16b(0), u16b(0),
+                u32b(0), u32b(data.length), u32b(data.length), u16b(nameBytes.length), u16b(0), u16b(0),
+                u16b(0), u16b(0), u32b(0), u32b(offset), nameBytes,
+            ]);
+            locals.push(local);
+            centrals.push(central);
+            offset += local.length;
+        });
+        const centralBytes = join(centrals);
+        const eocd = join([
+            u32b(0x06054b50), u16b(0), u16b(0), u16b(files.size), u16b(files.size),
+            u32b(centralBytes.length), u32b(offset), u16b(0),
+        ]);
+        return join(locals.concat([centralBytes, eocd]));
+    }
+
+    return { unzip, pack };
 });
