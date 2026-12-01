@@ -14,6 +14,8 @@
     const progressLabel = document.getElementById('progress-label');
     const save = document.getElementById('save');
     const view = document.getElementById('view');
+    const editor = document.getElementById('editor');
+    const mapViewport = document.getElementById('map-viewport');
     const caption = document.getElementById('view-caption');
     const dims = document.getElementById('dims');
     const clearFocus = document.getElementById('clear-focus');
@@ -166,7 +168,10 @@
             summary.appendChild(note);
         });
         tools.hidden = false;
+        editor.hidden = false;
         save.hidden = false;
+        indexed.mapTransforms = new Map();
+        indexed.dimViews = new Map();
         try { userMarkers = MCBE.Markers.forFile(localStorage, indexed.fileName || indexed.name); }
         catch (e) { userMarkers = []; }
         renderMarkers();
@@ -185,6 +190,34 @@
         hideProgress();
         if (readController) readController = null;
         setStatus('可以改文字。下载前会把写回的数据再读一遍，对不上就不给文件。');
+    }
+
+    function mapKey() {
+        return result && result.grid ? 'structure' : result.dim;
+    }
+
+    function transformFor(key) {
+        if (!result.mapTransforms) result.mapTransforms = new Map();
+        if (!result.mapTransforms.has(key)) result.mapTransforms.set(key, { scale: 1, x: 0, y: 0 });
+        return result.mapTransforms.get(key);
+    }
+
+    function applyMapTransform() {
+        if (!result) return;
+        const t = transformFor(mapKey());
+        canvas.style.transform = 'translate(' + t.x + 'px,' + t.y + 'px) scale(' + t.scale + ')';
+    }
+
+    function showSavedDimension(saved) {
+        canvas.width = saved.width;
+        canvas.height = saved.height;
+        canvas.getContext('2d').drawImage(saved.image, 0, 0);
+        hits = saved.hits.slice();
+        result.viewMap = saved.viewMap;
+        caption.textContent = saved.caption;
+        paintUserMarkers();
+        applyMapTransform();
+        finishLoad();
     }
 
     function refreshSave() {
@@ -262,6 +295,7 @@
         setStatus('正在读取 ' + file.name + ' …');
         summary.hidden = true;
         tools.hidden = true;
+        editor.hidden = true;
         save.hidden = true;
         view.hidden = true;
         body.replaceChildren();
@@ -342,12 +376,14 @@
                 hits.push({ px: px - 6, py: py - 6, w: 12, h: 12, x: Number(parts[0]), z: Number(parts[1]), text: list.length });
             });
             result.viewMap = { mode: 'structure', minX: grid.minX, minZ: grid.minZ, cell: cell, block: cell };
+            applyMapTransform();
             paintUserMarkers();
             caption.textContent = grid.origin
                 ? '结构俯视（第一层非空气）。格子是结构内坐标。世界原点 ' + grid.origin.x + ', ' + grid.origin.y + ', ' + grid.origin.z + '。'
                 : '结构俯视。没有世界坐标，原点是结构内 (0, 0)。';
             return;
         }
+        const token = ++colorToken;
         const present = new Set();
         (result.chunks || []).forEach(function (chunk) { present.add(chunk.dim); });
         (result.markers || []).forEach(function (mark) { present.add(mark.dim); });
@@ -375,6 +411,8 @@
             canvas.height = 80;
             ctx.fillStyle = '#ebe4d8';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
+            applyMapTransform();
+            finishLoad();
             return;
         }
         let minX = list[0].x;
@@ -389,7 +427,10 @@
         });
         const cols = maxX - minX + 1;
         const rows = maxZ - minZ + 1;
-        const token = ++colorToken;
+        if (result.dimViews && result.dimViews.has(result.dim)) {
+            showSavedDimension(result.dimViews.get(result.dim));
+            return;
+        }
         if (cols > 800 || rows > 800) {
             caption.textContent = '已保存 ' + list.length + ' 个区块，跨度太大，这一阶段不铺开整张范围图。';
             canvas.width = 320;
@@ -406,6 +447,7 @@
         if (!result.surfaceCache) result.surfaceCache = new Map();
         result.viewMap = { mode: 'world', minX: minX, minZ: minZ, cell: cell, block: cell / 16 };
         const dim = result.dim;
+        applyMapTransform();
         showProgress({ stage: '地表', done: 0, total: list.length, chunks: list.length });
         return colorSurface();
 
@@ -485,8 +527,22 @@
             ctx.fillStyle = mark.kind === 'player' ? '#2f6f4e' : '#2458a6';
             ctx.fillRect(px - 3, py - 3, 6, 6);
         });
+        if (!result.dimViews) result.dimViews = new Map();
+        const image = document.createElement('canvas');
+        image.width = canvas.width;
+        image.height = canvas.height;
+        image.getContext('2d').drawImage(canvas, 0, 0);
+        const captionText = '地表：' + list.length + ' 个区块，其中 ' + uncolored + ' 个未能上色（留空）。文字钉在告示牌、成书和 NPC 上。';
+        result.dimViews.set(dim, {
+            width: canvas.width,
+            height: canvas.height,
+            image: image,
+            hits: hits.slice(),
+            viewMap: result.viewMap,
+            caption: captionText,
+        });
         paintUserMarkers();
-        caption.textContent = '地表：' + list.length + ' 个区块，其中 ' + uncolored + ' 个未能上色（留空）。文字钉在告示牌、成书和 NPC 上。';
+        caption.textContent = captionText;
         if (token === colorToken) finishLoad();
         }
     }
@@ -589,7 +645,43 @@
             hover.textContent = '结构内 ' + hit.x + ', ' + hit.z + (hit.text ? ' · ' + hit.text + ' 条文字' : ' · 空');
         } else hover.textContent = '';
     });
+    let suppressClick = false;
+    let drag = null;
+    canvas.addEventListener('pointerdown', function (event) {
+        if (!result || event.button !== 0 || !event.ctrlKey) return;
+        drag = { x: event.clientX, y: event.clientY };
+        suppressClick = false;
+        canvas.setPointerCapture(event.pointerId);
+        event.preventDefault();
+    });
+    canvas.addEventListener('pointermove', function (event) {
+        if (!drag || !result) return;
+        const dx = event.clientX - drag.x;
+        const dy = event.clientY - drag.y;
+        if (dx || dy) suppressClick = true;
+        drag.x = event.clientX;
+        drag.y = event.clientY;
+        const key = mapKey();
+        result.mapTransforms.set(key, MCBE.View.pan(transformFor(key), dx, dy));
+        applyMapTransform();
+    });
+    canvas.addEventListener('pointerup', function () { drag = null; });
+    canvas.addEventListener('pointercancel', function () { drag = null; });
+    mapViewport.addEventListener('wheel', function (event) {
+        if (!result) return;
+        event.preventDefault();
+        const box = mapViewport.getBoundingClientRect();
+        const key = mapKey();
+        result.mapTransforms.set(key, MCBE.View.zoomAt(
+            transformFor(key),
+            event.clientX - box.left,
+            event.clientY - box.top,
+            event.deltaY < 0 ? 1.12 : 1 / 1.12
+        ));
+        applyMapTransform();
+    }, { passive: false });
     canvas.addEventListener('click', function (event) {
+        if (event.ctrlKey || suppressClick) { suppressClick = false; return; }
         const hit = hitAt(event);
         if (!hit || !result) return;
         if (hit.marker) jumpTo(hit.marker);

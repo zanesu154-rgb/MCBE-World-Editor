@@ -465,6 +465,27 @@ test('an old numeric subchunk can be colored and its sign can still be edited', 
     assert.equal(textOf(again, 'sign', '改过的旧档').text, '改过的旧档');
 });
 
+test('a cached dimension is ready without reading the world again, and zoom keeps the cursor point', function () {
+    const Subchunk = require('../src/subchunk');
+    const View = require('../src/view');
+    const cache = new Map();
+    const chunks = [{ dim: 0, x: 0, z: 0 }, { dim: 1, x: 2, z: 3 }];
+    assert.equal(Subchunk.dimensionCached(cache, chunks, 0), false);
+    cache.set('0:0:0', { columns: [], failed: true });
+    assert.equal(Subchunk.dimensionCached(cache, chunks, 0), true);
+    assert.equal(Subchunk.dimensionCached(cache, chunks, 1), false);
+    const before = { scale: 2, x: 10, y: -4 };
+    const cursorX = 30;
+    const cursorY = 18;
+    const worldX = (cursorX - before.x) / before.scale;
+    const worldY = (cursorY - before.y) / before.scale;
+    const after = View.zoomAt(before, cursorX, cursorY, 1.5);
+    assert.equal((cursorX - after.x) / after.scale, worldX);
+    assert.equal((cursorY - after.y) / after.scale, worldY);
+    assert.equal(View.pan(after, 5, -2).x, after.x + 5);
+    assert.equal(View.zoomAt({ scale: 8, x: 0, y: 0 }, 0, 0, 2).scale, 8);
+});
+
 test('scan progress reports keys before the total is known, and a table total once it is', async function () {
     const LevelDB = require('../src/leveldb');
     assert.match(LevelDB.describeProgress({ stage: '日志', done: 4, total: null, keys: 4, chunks: 1 }), /已看到 4 个键，1 个区块/);
