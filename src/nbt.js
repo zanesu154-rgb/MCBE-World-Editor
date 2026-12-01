@@ -1,6 +1,7 @@
-/* Read-only little-endian NBT for Bedrock.
- * Reimplementation of the read path used by tianji-turn-addon
- * (MIT, Copyright (c) 2026 zanesu154-rgb). This file does not write. */
+/* Little-endian NBT for Bedrock.
+ * Read path reimplemented from tianji-turn-addon
+ * (MIT, Copyright (c) 2026 zanesu154-rgb). Writing is used only for
+ * records the session has edited. */
 (function (root, factory) {
     const api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
@@ -117,5 +118,66 @@
         return undefined;
     }
 
-    return { T, readAll, child, str, num };
+    const utf8 = new TextEncoder();
+
+    function concat(parts) {
+        let n = 0;
+        parts.forEach(function (p) { n += p.length; });
+        const out = new Uint8Array(n);
+        let o = 0;
+        parts.forEach(function (p) { out.set(p, o); o += p.length; });
+        return out;
+    }
+
+    function numBuf(size, write) {
+        const b = new Uint8Array(size);
+        write(new DataView(b.buffer));
+        return b;
+    }
+
+    function writeString(value) {
+        const body = utf8.encode(String(value));
+        if (body.length > 65535) throw new Error('字符串超过 NBT 上限');
+        return concat([numBuf(2, function (view) { view.setUint16(0, body.length, true); }), body]);
+    }
+
+    function writePayload(type, value) {
+        switch (type) {
+            case T.BYTE: return numBuf(1, function (view) { view.setInt8(0, value); });
+            case T.SHORT: return numBuf(2, function (view) { view.setInt16(0, value, true); });
+            case T.INT: return numBuf(4, function (view) { view.setInt32(0, value, true); });
+            case T.LONG: return numBuf(8, function (view) { view.setBigInt64(0, BigInt(value), true); });
+            case T.FLOAT: return numBuf(4, function (view) { view.setFloat32(0, value, true); });
+            case T.DOUBLE: return numBuf(8, function (view) { view.setFloat64(0, value, true); });
+            case T.BYTE_ARRAY:
+                return concat([numBuf(4, function (view) { view.setInt32(0, value.length, true); }), value]);
+            case T.STRING: return writeString(value);
+            case T.LIST:
+                return concat([
+                    Uint8Array.of(value.et),
+                    numBuf(4, function (view) { view.setInt32(0, value.items.length, true); }),
+                ].concat(value.items.map(function (item) { return writePayload(value.et, item); })));
+            case T.COMPOUND:
+                return concat(value.map(function (field) {
+                    return concat([Uint8Array.of(field.t), writeString(field.n), writePayload(field.t, field.v)]);
+                }).concat([Uint8Array.of(T.END)]));
+            case T.INT_ARRAY:
+                return concat([numBuf(4, function (view) { view.setInt32(0, value.length, true); })].concat(value.map(function (item) {
+                    return numBuf(4, function (view) { view.setInt32(0, item, true); });
+                })));
+            case T.LONG_ARRAY:
+                return concat([numBuf(4, function (view) { view.setInt32(0, value.length, true); })].concat(value.map(function (item) {
+                    return numBuf(8, function (view) { view.setBigInt64(0, BigInt(item), true); });
+                })));
+            default: throw new Error('无法写回 NBT 类型 ' + type);
+        }
+    }
+
+    function writeAll(tags) {
+        return concat(tags.map(function (tag) {
+            return concat([Uint8Array.of(tag.t), writeString(tag.n || ''), writePayload(tag.t, tag.v)]);
+        }));
+    }
+
+    return { T, readAll, writeAll, child, str, num };
 });

@@ -1,4 +1,5 @@
-/* Open a local .mcworld, .mctemplate, or .mcstructure. Read only. */
+/* Open a local .mcworld, .mctemplate, or .mcstructure.
+ * build() returns a new file; the bytes passed in are not modified. */
 (function (root, factory) {
     const deps = (typeof module === 'object' && module.exports)
         ? {
@@ -6,12 +7,13 @@
             LevelDB: require('./leveldb'),
             Zip: require('./zip'),
             TextIndex: require('./text-index'),
+            Save: require('./save'),
         }
         : root.MCBE;
-    const api = factory(deps.NBT, deps.LevelDB, deps.Zip, deps.TextIndex);
+    const api = factory(deps.NBT, deps.LevelDB, deps.Zip, deps.TextIndex, deps.Save);
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.MCBE.openBuffer = api.openBuffer;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (NBT, LevelDB, Zip, TextIndex) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (NBT, LevelDB, Zip, TextIndex, Save) {
     'use strict';
 
     function shortestLevelDat(files) {
@@ -54,14 +56,26 @@
             records.push(rec);
         });
         let levelTags = [];
+        let headerFromDat = true;
         try {
             levelTags = NBT.readAll(files.get(levelPath).subarray(8));
-            if (!levelTags.length) levelTags = NBT.readAll(files.get(levelPath));
+            if (!levelTags.length) throw new Error('empty');
         } catch (e) {
-            try { levelTags = NBT.readAll(files.get(levelPath)); }
+            try { levelTags = NBT.readAll(files.get(levelPath)); headerFromDat = false; }
             catch (e2) { throw new Error('level.dat 无法解析'); }
         }
-        const indexed = TextIndex.indexWorldRecords(records, levelTags, levelName);
+        const headerView = new DataView(files.get(levelPath).buffer, files.get(levelPath).byteOffset, Math.min(8, files.get(levelPath).byteLength));
+        const levelRecord = { tags: levelTags, dirty: false, key: null, levelDat: true, header: headerFromDat && headerView.byteLength >= 4 ? headerView.getInt32(0, true) : 0 };
+        const indexed = TextIndex.indexWorldRecords(records, levelRecord, levelName);
+        indexed.files = files;
+        indexed.dbFiles = dbFiles;
+        indexed.records = records;
+        indexed.levelPath = levelPath;
+        indexed.rootDir = rootDir;
+        indexed.fileName = sourceName;
+        indexed.dbInfo = db.info;
+        indexed.edit = function (id, text) { return TextIndex.edit(indexed.units, id, text); };
+        indexed.build = function () { return Save.build(indexed); };
         indexed.db = db.info;
         indexed.warnings = indexed.warnings.concat(records.filter(function (r) { return r.error; }).map(function (r) {
             return '有一条记录无法解析：' + r.error;
@@ -77,7 +91,12 @@
             catch (e) { throw new Error('结构文件无法解析'); }
             if (!tags.length) throw new Error('结构文件是空的');
             const name = fileName.replace(/^.*[\\/]/, '').replace(/\.mcstructure$/i, '');
-            return TextIndex.indexStructureTags(tags, name);
+            const record = { tags: tags, dirty: false, key: null };
+            const indexed = TextIndex.indexStructureTags(tags, name, record);
+            indexed.fileName = fileName.replace(/^.*[\\/]/, '');
+            indexed.edit = function (id, text) { return TextIndex.edit(indexed.units, id, text); };
+            indexed.build = function () { return Save.build(indexed); };
+            return indexed;
         }
         const files = await Zip.unzip(bytes);
         return openWorldFiles(files, fileName.replace(/^.*[\\/]/, ''));

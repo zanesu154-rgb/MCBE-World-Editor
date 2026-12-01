@@ -96,17 +96,26 @@
         this.units.push(unit);
     };
 
+    function bindField(field, record) {
+        return function (next) { field.v = next; record.dirty = true; };
+    }
+
+    function stringField(compound, name) {
+        const field = NBT.child(compound, name);
+        return field && field.t === T.STRING ? field : null;
+    }
+
     function pushSign(index, compound, place) {
         const at = place.coord || coord(compound);
         [['FrontText', '正面'], ['BackText', '反面']].forEach(function (side) {
             const node = NBT.child(compound, side[0]);
             if (!node || node.t !== T.COMPOUND) return;
-            const stored = NBT.str(node.v, 'Text') || NBT.str(node.v, 'FilteredText');
-            if (!stored) return;
-            index.add(Object.assign({ category: 'sign', face: side[1], stored: stored }, place, { coord: at }));
+            const field = stringField(node.v, 'Text') || stringField(node.v, 'FilteredText');
+            if (!field) return;
+            index.add(Object.assign({ category: 'sign', face: side[1], stored: field.v, setStored: bindField(field, place.record) }, place, { coord: at }));
         });
-        const legacy = NBT.str(compound, 'Text');
-        if (legacy) index.add(Object.assign({ category: 'sign', face: '旧格式', stored: legacy }, place, { coord: at }));
+        const legacy = stringField(compound, 'Text');
+        if (legacy) index.add(Object.assign({ category: 'sign', face: '旧格式', stored: legacy.v, setStored: bindField(legacy, place.record) }, place, { coord: at }));
     }
 
     function walkItem(index, item, place, slotLabel) {
@@ -116,31 +125,46 @@
         if (!tag || tag.t !== T.COMPOUND) return;
         const display = NBT.child(tag.v, 'display');
         if (display && display.t === T.COMPOUND) {
-            const dn = NBT.str(display.v, 'Name');
-            if (dn) index.add(Object.assign({ category: 'item', face: '名称', stored: dn, item: name }, place, { slot: slotLabel }));
+            const nameField = stringField(display.v, 'Name');
+            if (nameField) index.add(Object.assign({ category: 'item', face: '名称', stored: nameField.v, setStored: bindField(nameField, place.record), item: name }, place, { slot: slotLabel }));
             const lore = NBT.child(display.v, 'Lore');
-            if (lore && lore.t === T.LIST) {
+            if (lore && lore.t === T.LIST && lore.v.et === T.STRING) {
                 lore.v.items.forEach(function (line, i) {
-                    const stored = lore.v.et === T.STRING ? line : (line && line.s);
-                    if (!stored) return;
-                    index.add(Object.assign({ category: 'item', face: '描述 ' + (i + 1), stored: stored, item: name }, place, { slot: slotLabel }));
+                    if (!line) return;
+                    index.add(Object.assign({
+                        category: 'item',
+                        face: '描述 ' + (i + 1),
+                        stored: line,
+                        setStored: function (next) { lore.v.items[i] = next; place.record.dirty = true; },
+                        item: name,
+                    }, place, { slot: slotLabel }));
                 });
             }
         }
-        const title = NBT.str(tag.v, 'title');
-        if (title) index.add(Object.assign({ category: 'book', face: '书名', stored: title, item: name }, place, { slot: slotLabel }));
+        const title = stringField(tag.v, 'title');
+        if (title) index.add(Object.assign({ category: 'book', face: '书名', stored: title.v, setStored: bindField(title, place.record), limit: 'title', item: name }, place, { slot: slotLabel }));
         const pages = NBT.child(tag.v, 'pages');
         if (pages && pages.t === T.LIST) {
             const written = name === 'minecraft:written_book';
             pages.v.items.forEach(function (page, i) {
                 let stored = '';
-                if (pages.v.et === T.STRING) stored = page;
-                else if (pages.v.et === T.COMPOUND) stored = NBT.str(page, 'text') || '';
+                let setStored = null;
+                if (pages.v.et === T.STRING) {
+                    stored = page;
+                    setStored = function (next) { pages.v.items[i] = next; place.record.dirty = true; };
+                } else if (pages.v.et === T.COMPOUND) {
+                    const field = stringField(page, 'text');
+                    if (!field) return;
+                    stored = field.v;
+                    setStored = bindField(field, place.record);
+                }
                 if (!stored) return;
                 index.add(Object.assign({
                     category: 'book',
                     face: (written ? '成书' : '书与笔') + '第 ' + (i + 1) + ' 页',
                     stored: stored,
+                    setStored: setStored,
+                    limit: 'page',
                     item: name,
                 }, place, { slot: slotLabel }));
             });
@@ -172,16 +196,17 @@
         const id = NBT.str(compound, 'id') || '';
         const here = Object.assign({}, place, { block: id, coord: place.coord || coord(compound) });
         if (isSignId(id)) pushSign(index, compound, here);
-        if (id === 'CommandBlock') {
-            const command = NBT.str(compound, 'Command');
-            if (command) index.add(Object.assign({ category: 'command', face: '命令方块', stored: command }, here));
+        const command = stringField(compound, 'Command');
+        if (id === 'CommandBlock' && command) {
+            index.add(Object.assign({ category: 'command', face: '命令方块', stored: command.v, setStored: bindField(command, here.record) }, here));
         }
-        const custom = NBT.str(compound, 'CustomName');
+        const custom = stringField(compound, 'CustomName');
         if (custom && !isSignId(id)) {
             index.add(Object.assign({
                 category: 'container',
                 face: id === 'CommandBlock' ? '命令方块名称' : '名称',
-                stored: custom,
+                stored: custom.v,
+                setStored: bindField(custom, here.record),
             }, here));
         }
         walkItemsOn(index, compound, here);
@@ -199,22 +224,35 @@
             return NBT.str(compound, k) != null;
         });
         if (npc) {
-            const name = NBT.str(compound, 'RawtextName') || NBT.str(compound, 'CustomName');
-            if (name) index.add(Object.assign({ category: 'npc', face: '名字', stored: name }, here));
-            const body = NBT.str(compound, 'InterativeText');
-            if (body) index.add(Object.assign({ category: 'npc', face: '正文', stored: body }, here));
-            const actions = NBT.str(compound, 'Actions');
+            const nameField = stringField(compound, 'RawtextName') || stringField(compound, 'CustomName');
+            if (nameField) index.add(Object.assign({ category: 'npc', face: '名字', stored: nameField.v, setStored: bindField(nameField, here.record) }, here));
+            const body = stringField(compound, 'InterativeText');
+            if (body) index.add(Object.assign({ category: 'npc', face: '正文', stored: body.v, setStored: bindField(body, here.record) }, here));
+            const actions = stringField(compound, 'Actions');
             if (actions) {
                 try {
-                    const parsed = JSON.parse(actions);
+                    const parsed = JSON.parse(actions.v);
                     if (Array.isArray(parsed)) {
+                        const write = function () { actions.v = JSON.stringify(parsed); here.record.dirty = true; };
                         parsed.forEach(function (action, i) {
                             if (!action || typeof action !== 'object') return;
-                            if (action.button_name) index.add(Object.assign({ category: 'npc', face: '按钮 ' + (i + 1), stored: String(action.button_name) }, here));
+                            if (action.button_name) {
+                                index.add(Object.assign({
+                                    category: 'npc',
+                                    face: '按钮 ' + (i + 1),
+                                    stored: String(action.button_name),
+                                    setStored: function (next) { parsed[i].button_name = next; write(); },
+                                }, here));
+                            }
                             if (Array.isArray(action.data)) {
                                 action.data.forEach(function (step, j) {
                                     if (step && step.cmd_line) {
-                                        index.add(Object.assign({ category: 'command', face: 'NPC 按钮命令 ' + (i + 1) + '.' + (j + 1), stored: String(step.cmd_line) }, here));
+                                        index.add(Object.assign({
+                                            category: 'command',
+                                            face: 'NPC 按钮命令 ' + (i + 1) + '.' + (j + 1),
+                                            stored: String(step.cmd_line),
+                                            setStored: function (next) { parsed[i].data[j].cmd_line = next; write(); },
+                                        }, here));
                                     }
                                 });
                             }
@@ -225,10 +263,10 @@
                 }
             }
         }
-        const command = NBT.str(compound, 'Command');
-        if (command) index.add(Object.assign({ category: 'command', face: ident === 'minecraft:command_block_minecart' ? '命令方块矿车' : '命令', stored: command }, here));
-        const custom = NBT.str(compound, 'CustomName');
-        if (custom && !npc) index.add(Object.assign({ category: 'container', face: '名字', stored: custom }, here));
+        const command = stringField(compound, 'Command');
+        if (command) index.add(Object.assign({ category: 'command', face: ident === 'minecraft:command_block_minecart' ? '命令方块矿车' : '命令', stored: command.v, setStored: bindField(command, here.record) }, here));
+        const custom = stringField(compound, 'CustomName');
+        if (custom && !npc) index.add(Object.assign({ category: 'container', face: '名字', stored: custom.v, setStored: bindField(custom, here.record) }, here));
         walkItemsOn(index, compound, here);
     }
 
@@ -255,7 +293,8 @@
         return { x: x, y: Math.floor(rem / sz), z: rem % sz };
     }
 
-    function indexStructureTags(tags, sourceName) {
+    function indexStructureTags(tags, sourceName, record) {
+        record = record || { tags: tags, dirty: false, key: null };
         const index = new Index({ kind: 'structure', name: sourceName });
         tags.forEach(function (tag) {
             if (tag.t !== T.COMPOUND) return;
@@ -264,7 +303,7 @@
             if (!structure || structure.t !== T.COMPOUND) return;
             const origin = structureOrigin(root);
             const size = structureSize(root);
-            const placeBase = { source: sourceName, origin: origin, dimension: null };
+            const placeBase = { source: sourceName, origin: origin, dimension: null, record: record };
             const entities = NBT.child(structure.v, 'entities');
             if (entities && entities.t === T.LIST && entities.v.et === T.COMPOUND) {
                 entities.v.items.forEach(function (entity, i) {
@@ -283,7 +322,9 @@
                 });
             }
         });
-        return finish(index);
+        const result = finish(index);
+        result.record = record;
+        return result;
     }
 
     function chunkInfo(key) {
@@ -317,12 +358,30 @@
         return classifyKey(key) != null;
     }
 
+    function levelRecordOf(levelTags) {
+        if (levelTags && levelTags.levelDat) return levelTags;
+        return { tags: levelTags || [], dirty: false, key: null, levelDat: true, header: 0 };
+    }
+
     function indexWorldRecords(records, levelTags, sourceName) {
         const index = new Index({ kind: 'world', name: sourceName });
+        const levelRecord = levelRecordOf(levelTags);
         const mapKeys = [];
-        if (levelTags && levelTags[0] && levelTags[0].t === T.COMPOUND) {
-            const name = NBT.str(levelTags[0].v, 'LevelName');
-            if (name) index.add({ category: 'world', face: '世界名称', stored: name, source: sourceName, holder: 'level.dat', coord: null, dimension: null });
+        if (levelRecord.tags[0] && levelRecord.tags[0].t === T.COMPOUND) {
+            const field = stringField(levelRecord.tags[0].v, 'LevelName');
+            if (field) {
+                index.add({
+                    category: 'world',
+                    face: '世界名称',
+                    stored: field.v,
+                    setStored: bindField(field, levelRecord),
+                    source: sourceName,
+                    holder: 'level.dat',
+                    coord: null,
+                    dimension: null,
+                    record: levelRecord,
+                });
+            }
         }
         records.forEach(function (rec) {
             const kind = classifyKey(rec.key);
@@ -331,7 +390,7 @@
                 return;
             }
             if (kind === 'structure') {
-                const nested = indexStructureTags(rec.tags, LevelDB.latin1(rec.key).slice('structuretemplate'.length).replace(/^_/, ''));
+                const nested = indexStructureTags(rec.tags, LevelDB.latin1(rec.key).slice('structuretemplate'.length).replace(/^_/, ''), rec);
                 nested.units.forEach(function (unit) {
                     unit.holder = '存档结构 ' + nested.name + (unit.holder ? ' / ' + unit.holder : '');
                     index.units.push(unit);
@@ -345,6 +404,7 @@
                 dimension: info ? info.dimension : null,
                 holder: kind === 'player' ? '玩家物品栏' : (kind === 'block' ? '方块' : '实体'),
                 origin: null,
+                record: rec,
             };
             rec.tags.forEach(function (tag) {
                 if (tag.t !== T.COMPOUND) return;
@@ -353,7 +413,47 @@
             });
         });
         const probe = probeMaps(mapKeys);
-        return finish(index, probe);
+        const result = finish(index, probe);
+        result.levelRecord = levelRecord;
+        return result;
+    }
+
+    function storeEdited(previous, next) {
+        if (typeof previous !== 'string' || !/^\s*\{/.test(previous) || !/"rawtext"/.test(previous)) return next;
+        let json;
+        try { json = JSON.parse(previous); } catch (e) { return next; }
+        if (!json || !Array.isArray(json.rawtext)) return next;
+        const parts = json.rawtext.filter(function (part) {
+            return part && (typeof part.text === 'string' || typeof part.translate === 'string');
+        });
+        if (parts.length !== 1) throw new Error('这段文字有多段 rawtext，为避免拆开格式，这次没有写入');
+        if (typeof parts[0].text === 'string') parts[0].text = next;
+        else parts[0].translate = next;
+        return JSON.stringify(json);
+    }
+
+    function chars(text) { return Array.from(text).length; }
+
+    function assertLimit(unit, text) {
+        if (unit.limit === 'title' && chars(text) > 16) throw new Error('书名最多 16 个字符');
+        if (unit.limit === 'page' && (chars(text) > 256 || text.split('\n').length > 14)) {
+            throw new Error('成书每页最多 256 个字符、14 行');
+        }
+    }
+
+    function edit(units, id, text) {
+        const unit = units.find(function (item) { return item.id === id; });
+        if (!unit || !unit.setStored) throw new Error('这条不能修改');
+        if (text === unit.text) return unit;
+        assertLimit(unit, text);
+        const stored = storeEdited(unit.stored, text);
+        unit.setStored(stored);
+        unit.stored = stored;
+        const shown = visible(stored);
+        unit.text = shown.text;
+        unit.rawtext = shown.rawtext;
+        unit.edited = true;
+        return unit;
     }
 
     function probeMaps(records) {
@@ -373,7 +473,8 @@
     }
 
     function finish(index, mapProbe) {
-        index.units.forEach(function (unit) {
+        index.units.forEach(function (unit, i) {
+            unit.id = i;
             const local = unit.coord;
             const origin = unit.origin;
             unit.dimensionLabel = dimName(unit.dimension);
@@ -399,5 +500,5 @@
         };
     }
 
-    return { indexStructureTags, indexWorldRecords, wantKey, CATEGORY };
+    return { indexStructureTags, indexWorldRecords, wantKey, edit, CATEGORY };
 });

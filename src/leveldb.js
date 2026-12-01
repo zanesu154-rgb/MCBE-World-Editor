@@ -1,11 +1,12 @@
-/* Read-only Mojang LevelDB.
+/* Mojang LevelDB reader, plus a log-only append for edited records.
  *
  * On-disk layout is the public LevelDB log + table format. Mojang stores
  * table blocks with compression type 0 (none), 2 (zlib), or 4 (raw deflate).
  * The read order — CURRENT, MANIFEST, .ldb tables, then .log replay, keeping
  * the highest sequence — follows tianji-turn-addon (MIT,
- * Copyright (c) 2026 zanesu154-rgb). Reimplemented for indexing only.
- * This module has no write function.
+ * Copyright (c) 2026 zanesu154-rgb).
+ * Writes never replace .ldb tables. They append one WriteBatch to the
+ * current log, which is how LevelDB itself records new values.
  */
 (function (root, factory) {
     const api = factory(root);
@@ -50,7 +51,24 @@
         return s;
     }
 
-    function readLogRecords(bytes) {
+    const CRC_TABLE = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x82f63b78 : c >>> 1;
+        CRC_TABLE[i] = c >>> 0;
+    }
+
+    function crc32c(bytes, init) {
+        let c = ((init || 0) ^ 0xffffffff) >>> 0;
+        for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+        return (c ^ 0xffffffff) >>> 0;
+    }
+
+    function maskCrc(c) {
+        return ((((c >>> 15) | (c << 17)) >>> 0) + 0xa282ead8) >>> 0;
+    }
+
+    function readLog(bytes) {
         const records = [];
         let pending = null;
         let p = 0;
@@ -76,7 +94,7 @@
             }
             p += HEADER + len;
         }
-        return records;
+        return { records: records, end: p };
     }
 
     function parseWriteBatch(rec) {
@@ -108,7 +126,7 @@
         let logNumber = 0;
         let prevLogNumber = 0;
         let lastSeq = 0n;
-        readLogRecords(bytes).forEach(function (rec) {
+        readLog(bytes).records.forEach(function (rec) {
             let p = 0;
             while (p < rec.length) {
                 let tag;
@@ -259,7 +277,7 @@
         });
         logs.sort(function (a, b) { return a[0] - b[0]; });
         for (let i = 0; i < logs.length; i++) {
-            readLogRecords(files.get(logs[i][1])).forEach(function (rec) {
+            readLog(files.get(logs[i][1])).records.forEach(function (rec) {
                 parseWriteBatch(rec).forEach(function (op) {
                     put(op.key, op.seq, op.type, op.value);
                 });
@@ -269,10 +287,100 @@
         const live = [];
         latest.forEach(function (e) { if (e.type === 1) live.push(e); });
         return {
-            info: { manifest: current, tables: man.files.size, keys: live.length, logs: logs.length },
+            info: {
+                manifest: current,
+                tables: man.files.size,
+                keys: live.length,
+                logs: logs.length,
+                lastSeq: maxSeq,
+                logNumber: man.logNumber,
+                currentLog: logs.length ? logs[logs.length - 1][1] : null,
+            },
             entries: function () { return live; },
         };
     }
 
-    return { openDb, latin1 };
+    function writeVarint(arr, n) {
+        let v = n;
+        if (v < 0 || !Number.isSafeInteger(v)) throw new Error('键或值太长');
+        while (v >= 0x80) { arr.push((v & 0x7f) | 0x80); v = Math.floor(v / 128); }
+        arr.push(v);
+    }
+
+    function encodeWriteBatch(seq, puts) {
+        const arr = [];
+        const s = BigInt(seq);
+        for (let i = 0; i < 8; i++) arr.push(Number((s >> BigInt(8 * i)) & 0xffn));
+        const n = puts.length;
+        arr.push(n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, n >>> 24);
+        puts.forEach(function (put) {
+            arr.push(1);
+            writeVarint(arr, put.key.length);
+            for (let i = 0; i < put.key.length; i++) arr.push(put.key[i]);
+            writeVarint(arr, put.value.length);
+            for (let i = 0; i < put.value.length; i++) arr.push(put.value[i]);
+        });
+        return Uint8Array.from(arr);
+    }
+
+    function encodeLogRecord(existingLength, payload) {
+        const out = [];
+        let pos = existingLength;
+        let off = 0;
+        let first = true;
+        while (true) {
+            let left = BLOCK - (pos % BLOCK);
+            if (left < HEADER) {
+                for (let i = 0; i < left; i++) out.push(0);
+                pos += left;
+                left = BLOCK;
+            }
+            const avail = left - HEADER;
+            const n = Math.min(avail, payload.length - off);
+            const last = off + n === payload.length;
+            const type = first && last ? 1 : first ? 2 : last ? 4 : 3;
+            const chunk = payload.subarray(off, off + n);
+            const crc = maskCrc(crc32c(chunk, crc32c(Uint8Array.of(type))));
+            out.push(crc & 0xff, (crc >>> 8) & 0xff, (crc >>> 16) & 0xff, crc >>> 24, n & 0xff, n >>> 8, type);
+            for (let i = 0; i < chunk.length; i++) out.push(chunk[i]);
+            pos += HEADER + n;
+            off += n;
+            first = false;
+            if (last) break;
+        }
+        return Uint8Array.from(out);
+    }
+
+    function sameBytes(a, b) {
+        if (!a || !b || a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+        return true;
+    }
+
+    /** Append puts to the current log. Does not rewrite .ldb files. */
+    function appendPuts(files, info, puts) {
+        if (!puts.length) return null;
+        let name = info.currentLog;
+        let base = name ? (files.get(name) || new Uint8Array(0)) : new Uint8Array(0);
+        if (!name) name = String(info.logNumber).padStart(6, '0') + '.log';
+        base = base.subarray(0, readLog(base).end);
+        const rec = encodeLogRecord(base.length, encodeWriteBatch(info.lastSeq + 1n, puts));
+        const out = new Uint8Array(base.length + rec.length);
+        out.set(base, 0);
+        out.set(rec, base.length);
+        return { name: name, bytes: out };
+    }
+
+    async function confirmPuts(files, puts, filter) {
+        const db = await openDb(files, filter);
+        const live = new Map();
+        db.entries().forEach(function (entry) { live.set(hex(entry.key), entry.value); });
+        for (let i = 0; i < puts.length; i++) {
+            if (!sameBytes(live.get(hex(puts[i].key)), puts[i].value)) {
+                throw new Error('写回核对失败，已中止，不会给出文件');
+            }
+        }
+    }
+
+    return { openDb, appendPuts, confirmPuts, latin1, sameBytes };
 });

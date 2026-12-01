@@ -9,10 +9,10 @@
 <body>
     <header class="top">
         <div>
-            <p class="eyebrow">阶段 1 · 只读</p>
+            <p class="eyebrow">阶段 2 · 安全写回</p>
             <h1>基岩地图文字索引</h1>
         </div>
-        <p class="promise">文件留在这台电脑上。不会上传，也不会被修改。</p>
+        <p class="promise">文件留在这台电脑上，不会上传。下载的是新副本，原文件不会被改。</p>
     </header>
     <main>
         <section class="drop" id="drop">
@@ -25,6 +25,7 @@
         <section id="tools" class="tools" hidden>
             <div id="filters" class="filters"></div>
             <input id="q" type="search" placeholder="搜索文字、坐标或位置" autocomplete="off">
+            <button id="save" type="button" hidden>下载改过的副本</button>
         </section>
         <div class="table-wrap">
             <table id="list">
@@ -45,6 +46,7 @@
     <script src="src/leveldb.js"></script>
     <script src="src/zip.js"></script>
     <script src="src/text-index.js"></script>
+    <script src="src/save.js"></script>
     <script src="src/open.js"></script>
     <script src="app.js"></script>
 </body>

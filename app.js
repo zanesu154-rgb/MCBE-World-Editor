@@ -8,6 +8,7 @@
     const body = document.querySelector('#list tbody');
     const drop = document.getElementById('drop');
     const fileInput = document.getElementById('file');
+    const save = document.getElementById('save');
     let result = null;
     let active = 'all';
 
@@ -63,17 +64,37 @@
         }
         units.forEach(function (unit) {
             const row = document.createElement('tr');
-            [unit.categoryLabel + (unit.face ? ' · ' + unit.face : ''), unit.where || '', [unit.dimensionLabel, unit.coordText].filter(Boolean).join(' '), unit.text].forEach(function (value, i) {
+            [unit.categoryLabel + (unit.face ? ' · ' + unit.face : ''), unit.where || '', [unit.dimensionLabel, unit.coordText].filter(Boolean).join(' ')].forEach(function (value) {
                 const cell = document.createElement('td');
                 cell.textContent = value;
-                if (i === 3 && unit.rawtext) {
-                    const tag = document.createElement('span');
-                    tag.className = 'tag';
-                    tag.textContent = 'rawtext';
-                    cell.appendChild(tag);
-                }
                 row.appendChild(cell);
             });
+            const textCell = document.createElement('td');
+            const input = document.createElement('textarea');
+            input.value = unit.text;
+            input.setAttribute('aria-label', unit.categoryLabel + ' ' + (unit.face || ''));
+            if (unit.edited) input.classList.add('edited');
+            const error = document.createElement('div');
+            error.className = 'row-error';
+            input.addEventListener('change', function () {
+                try {
+                    result.edit(unit.id, input.value);
+                    input.classList.toggle('edited', !!unit.edited);
+                    error.textContent = '';
+                    refreshSave();
+                } catch (e) {
+                    error.textContent = e.message || String(e);
+                }
+            });
+            textCell.append(input);
+            if (unit.rawtext) {
+                const tag = document.createElement('span');
+                tag.className = 'tag';
+                tag.textContent = 'rawtext';
+                textCell.appendChild(tag);
+            }
+            textCell.appendChild(error);
+            row.appendChild(textCell);
             body.appendChild(row);
         });
     }
@@ -102,15 +123,33 @@
             summary.appendChild(note);
         });
         tools.hidden = false;
+        save.hidden = false;
+        refreshSave();
         renderFilters();
         renderRows();
-        setStatus('只读完成。原文件没有被修改。');
+        setStatus('可以改文字。下载前会把写回的数据再读一遍，对不上就不给文件。');
+    }
+
+    function refreshSave() {
+        const n = result.units.filter(function (unit) { return unit.edited; }).length;
+        save.disabled = n === 0;
+        save.textContent = n ? '下载改过的副本（' + n + '）' : '下载改过的副本';
+    }
+
+    function download(built) {
+        const blob = new Blob([built.bytes]);
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = built.name;
+        link.click();
+        setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
     }
 
     async function openFile(file) {
         setStatus('正在读取 ' + file.name + ' …');
         summary.hidden = true;
         tools.hidden = true;
+        save.hidden = true;
         body.replaceChildren();
         try {
             const bytes = new Uint8Array(await file.arrayBuffer());
@@ -120,6 +159,19 @@
         }
     }
 
+    save.addEventListener('click', async function () {
+        if (!result) return;
+        save.disabled = true;
+        setStatus('正在写回并核对… 请先备份，不要在游戏开着这份世界时替换。');
+        try {
+            const built = await result.build();
+            download(built);
+            setStatus('核对通过，已下载 ' + built.name + '。原文件没有被修改。');
+        } catch (e) {
+            setStatus(e.message || String(e));
+        }
+        refreshSave();
+    });
     fileInput.addEventListener('change', function () {
         if (fileInput.files && fileInput.files[0]) openFile(fileInput.files[0]);
     });

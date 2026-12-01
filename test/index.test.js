@@ -31,7 +31,6 @@ test('reads a structure and keeps world coordinates', async function () {
     assert.equal(textOf(result, 'npc', '你好').face, '正文');
     assert.equal(textOf(result, 'npc', '告别').face, '按钮 1');
     assert.equal(textOf(result, 'command', 'say 再见').coord.x, 4);
-    assert.equal(Object.keys(LevelDB).includes('appendPuts'), false);
 });
 
 test('reads a log-only world without writing it back', async function () {
@@ -104,6 +103,97 @@ test('lists a book in the player inventory', function () {
     assert.equal(page.face, '书与笔第 1 页');
     assert.equal(page.coordText, '');
     assert.match(page.where, /玩家物品栏/);
+});
+
+test('writes an edited sign and world name, and leaves other bytes alone', async function () {
+    const keep = build.root([
+        build.S('id', 'Sign'), build.I('x', 1), build.I('y', 2), build.I('z', 3),
+        build.C('FrontText', [build.S('Text', '不要动')]),
+    ]);
+    const change = build.root([
+        build.S('id', 'Sign'), build.I('x', 8), build.I('y', 9), build.I('z', 10),
+        build.C('FrontText', [build.S('Text', '{"rawtext":[{"text":"旧句子","color":"red"}]}')]),
+    ]);
+    const keepKey = build.concat([build.i32(0), build.i32(0), Buffer.from([49])]);
+    const changeKey = build.concat([build.i32(1), build.i32(1), Buffer.from([49])]);
+    const log = build.logRecord(build.writeBatch(1, [
+        { key: keepKey, value: keep },
+        { key: changeKey, value: change },
+    ]));
+    const ldb = Buffer.from([9, 9, 9, 9]);
+    const zipped = build.zipStored([
+        { name: 'level.dat', data: build.levelDat('旧世界') },
+        { name: 'levelname.txt', data: Buffer.from('旧世界') },
+        { name: 'db/CURRENT', data: Buffer.from('MANIFEST-000001\n') },
+        { name: 'db/MANIFEST-000001', data: build.manifest(1) },
+        { name: 'db/000001.log', data: log },
+        { name: 'db/000099.ldb', data: ldb },
+    ]);
+    const session = await openBuffer('trial.mcworld', zipped);
+    const originalLog = Buffer.from(session.files.get('db/000001.log'));
+    const sign = textOf(session, 'sign', '旧句子');
+    session.edit(sign.id, '新句子');
+    const world = textOf(session, 'world', '旧世界');
+    session.edit(world.id, '新世界');
+    const built = await session.build();
+    assert.equal(built.verified, true);
+    assert.equal(built.name, 'trial-edited.mcworld');
+    assert.deepEqual(Buffer.from(session.files.get('db/000001.log')), originalLog);
+    const again = await openBuffer(built.name, built.bytes);
+    const updated = textOf(again, 'sign', '新句子');
+    assert.equal(updated.rawtext, true);
+    assert.match(updated.stored, /"color":"red"/);
+    assert.ok(textOf(again, 'sign', '不要动'));
+    assert.equal(textOf(again, 'world', '新世界').text, '新世界');
+    const { unzip } = require('../src/zip');
+    const packed = await unzip(built.bytes);
+    assert.deepEqual(Buffer.from(packed.get('db/000099.ldb')), ldb);
+    assert.equal(new TextDecoder().decode(packed.get('levelname.txt')), '新世界');
+});
+
+test('aborts the download when the reread does not match', async function () {
+    const sign = build.root([
+        build.S('id', 'Sign'), build.I('x', 1), build.I('y', 1), build.I('z', 1),
+        build.C('FrontText', [build.S('Text', '原句')]),
+    ]);
+    const key = build.concat([build.i32(0), build.i32(0), Buffer.from([49])]);
+    const zipped = build.zipStored([
+        { name: 'level.dat', data: build.levelDat('世界') },
+        { name: 'db/CURRENT', data: Buffer.from('MANIFEST-000001\n') },
+        { name: 'db/MANIFEST-000001', data: build.manifest(1) },
+        { name: 'db/000001.log', data: build.logRecord(build.writeBatch(1, [{ key: key, value: sign }])) },
+    ]);
+    const session = await openBuffer('trial.mcworld', zipped);
+    session.edit(textOf(session, 'sign', '原句').id, '改过');
+    const real = LevelDB.confirmPuts;
+    let packed = 0;
+    const Zip = require('../src/zip');
+    const pack = Zip.pack;
+    Zip.pack = function () { packed++; return pack.apply(Zip, arguments); };
+    LevelDB.confirmPuts = async function () { throw new Error('写回核对失败，已中止，不会给出文件'); };
+    await assert.rejects(session.build(), /核对失败/);
+    assert.equal(packed, 0);
+    LevelDB.confirmPuts = real;
+    Zip.pack = pack;
+});
+
+test('keeps an NPC command when only the button label changes', async function () {
+    const session = await openBuffer('village.mcstructure', build.sampleStructure());
+    const button = textOf(session, 'npc', '告别');
+    session.edit(button.id, '谢谢');
+    const built = await session.build();
+    const again = await openBuffer(built.name, built.bytes);
+    assert.equal(textOf(again, 'npc', '谢谢').text, '谢谢');
+    assert.equal(textOf(again, 'command', 'say 再见').text, 'say 再见');
+    assert.equal(textOf(again, 'command', '结构中的命令方块').text, 'title @a actionbar 结构中的命令方块');
+});
+
+test('rejects an overlong book page before anything is marked dirty', async function () {
+    const session = await openBuffer('village.mcstructure', build.sampleStructure());
+    const page = textOf(session, 'book', '第一页');
+    assert.throws(function () { session.edit(page.id, '页'.repeat(257)); }, /256/);
+    assert.equal(session.record.dirty, false);
+    await assert.rejects(session.build(), /没有修改/);
 });
 
 test('reads a zlib compressed table block', async function () {
