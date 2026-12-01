@@ -1,7 +1,10 @@
 /* Surface colors from Bedrock subchunks.
- * Versions 8 and 9 use a block-name palette. Version 1 is the older numeric
- * block-id layout; only a short public id list is mapped, unknown ids still
- * get a color. Anything else stays empty. Not a resource-pack renderer.
+ * Version 9 is what current worlds write, including 26.60: a layer count,
+ * the section's own Y, then storages whose header stores bits in the high
+ * 7 bits. Version 8 is the same without that Y byte. Version 1 is the older
+ * numeric block-id layout; only a short public id list is mapped, unknown
+ * ids still get a color. Any other version stays empty.
+ * Not a resource-pack renderer.
  */
 (function (root, factory) {
     const deps = (typeof module === 'object' && module.exports)
@@ -20,14 +23,17 @@
 
     function readStorage(bytes, offset) {
         if (offset >= bytes.length) throw new Error('子区块被截断');
-        const bits = bytes[offset];
+        const header = bytes[offset];
         offset += 1;
+        if ((header & 1) !== 0) throw new Error('子区块使用运行时编号');
+        const bits = header >> 1;
         const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
         let indices = null;
         if (bits > 16) throw new Error('子区块位数 ' + bits);
         if (bits > 0) {
             const perWord = Math.floor(32 / bits);
             const words = Math.ceil(4096 / perWord);
+            if (offset + words * 4 > bytes.length) throw new Error('子区块被截断');
             indices = new Uint16Array(4096);
             const mask = bits === 16 ? 0xffff : (1 << bits) - 1;
             for (let i = 0; i < 4096; i++) {
@@ -37,10 +43,13 @@
             }
             offset += words * 4;
         }
-        if (offset + 4 > bytes.length) throw new Error('子区块调色板被截断');
-        const paletteSize = view.getInt32(offset, true);
-        offset += 4;
-        if (paletteSize < 1 || paletteSize > 4096) throw new Error('子区块调色板大小 ' + paletteSize);
+        let paletteSize = 1;
+        if (bits > 0) {
+            if (offset + 4 > bytes.length) throw new Error('子区块调色板被截断');
+            paletteSize = view.getInt32(offset, true);
+            offset += 4;
+            if (paletteSize < 1 || paletteSize > 4096) throw new Error('子区块调色板大小 ' + paletteSize);
+        }
         const read = NBT.readRoots(bytes, paletteSize, offset);
         if (read.tags.length !== paletteSize) throw new Error('子区块调色板不完整');
         const palette = read.tags.map(function (tag) {
@@ -85,26 +94,34 @@
         const version = bytes[0];
         if (version === 1) return decodeLegacy(bytes);
         if (version !== 8 && version !== 9) throw new Error('不支持的子区块版本 ' + version);
-        let offset = 1;
-        let storages = 1;
+        if (version === 9 && bytes.length < 3) throw new Error('子区块被截断');
+        const storages = bytes[1];
+        if (!storages) throw new Error('子区块没有存储层');
+        let offset = 2;
+        let sectionY = null;
         if (version === 9) {
-            storages = bytes[1];
-            offset = 2;
-            if (!storages) throw new Error('子区块没有存储层');
+            sectionY = (bytes[2] << 24) >> 24;
+            offset = 3;
         }
-        return readStorage(bytes, offset);
+        const layers = [];
+        for (let i = 0; i < storages; i++) {
+            const layer = readStorage(bytes, offset);
+            layers.push(layer);
+            offset = layer.offset;
+        }
+        const first = layers[0];
+        return {
+            version: version,
+            sectionY: sectionY,
+            layers: layers,
+            bits: first.bits,
+            indices: first.indices,
+            palette: first.palette,
+        };
     }
 
-    function sectionShift(group, dim) {
-        let maxIndex = 0;
-        group.parts.forEach(function (_bytes, index) { if (index > maxIndex) maxIndex = index; });
-        if (dim === 0 && ((group.version != null && group.version >= 22) || maxIndex > 15)) return -4;
-        return 0;
-    }
-
-    function sample(group, dim) {
+    function sample(group) {
         if (!group || !group.parts || !group.parts.size) return { columns: null, failed: true };
-        const shift = sectionShift(group, dim);
         const decoded = [];
         let ok = 0;
         group.parts.forEach(function (bytes, index) {
@@ -124,25 +141,30 @@
                 for (let s = 0; s < decoded.length && !found; s++) {
                     const layer = decoded[s];
                     if (!layer.storage) continue;
-                    const base = (layer.index + shift) * 16;
-                    for (let y = 15; y >= 0; y--) {
+                    const base = layer.index * 16;
+                    for (let y = 15; y >= 0 && !found; y--) {
                         const storage = layer.storage;
                         const at = (x << 8) | (z << 4) | y;
                         let name = '';
                         let states = '';
                         if (storage.legacy) {
                             name = legacyName(storage.blocks[at]);
+                            if (isAir(name)) continue;
                         } else {
-                            const paletteIndex = storage.indices ? storage.indices[at] : 0;
-                            const block = storage.palette[paletteIndex];
-                            if (!block) continue;
-                            name = block.name;
-                            states = block.states;
+                            const layers = storage.layers || [storage];
+                            let hit = null;
+                            for (let n = 0; n < layers.length && !hit; n++) {
+                                const paletteIndex = layers[n].indices ? layers[n].indices[at] : 0;
+                                const block = layers[n].palette[paletteIndex];
+                                if (!block || isAir(block.name)) continue;
+                                hit = block;
+                            }
+                            if (!hit) continue;
+                            name = hit.name;
+                            states = hit.states;
                         }
-                        if (isAir(name)) continue;
                         const color = Overview.colorFor(name) || '#9aa7b2';
                         found = { x: x, z: z, y: base + y, name: name, states: states, color: color };
-                        break;
                     }
                 }
                 columns[z * 16 + x] = found;

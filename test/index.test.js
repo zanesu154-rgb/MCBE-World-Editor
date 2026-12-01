@@ -270,11 +270,12 @@ function palette(name) {
 function filledSubchunk(name) {
     const entry = palette(name);
     const words = 128;
-    const buf = Buffer.alloc(2 + words * 4 + 4 + entry.length);
+    const buf = Buffer.alloc(3 + words * 4 + 4 + entry.length);
     buf[0] = 8;
     buf[1] = 1;
-    buf.writeInt32LE(1, 2 + words * 4);
-    entry.copy(buf, 6 + words * 4);
+    buf[2] = 1 << 1;
+    buf.writeInt32LE(1, 3 + words * 4);
+    entry.copy(buf, 7 + words * 4);
     return buf;
 }
 
@@ -283,8 +284,9 @@ test('samples the top non-air block and leaves a broken chunk blank', async func
     const grass = filledSubchunk('minecraft:grass_block');
     const decoded = Subchunk.decodeSubchunk(grass);
     assert.equal(decoded.palette[0].name, 'minecraft:grass_block');
-    const version9 = Buffer.concat([Buffer.from([9, 1]), grass.subarray(1)]);
+    const version9 = Buffer.concat([Buffer.from([9, 1, 4]), grass.subarray(2)]);
     assert.equal(Subchunk.decodeSubchunk(version9).palette[0].name, 'minecraft:grass_block');
+    assert.equal(Subchunk.decodeSubchunk(version9).version, 9);
     assert.throws(function () { Subchunk.decodeSubchunk(Buffer.from([1, 0, 0])); }, /太短/);
     assert.throws(function () { Subchunk.decodeSubchunk(Buffer.from([3, 0, 0])); }, /版本/);
 
@@ -292,7 +294,7 @@ test('samples the top non-air block and leaves a broken chunk blank', async func
         build.S('id', 'Sign'), build.I('x', 0), build.I('y', 79), build.I('z', 0),
         build.C('FrontText', [build.S('Text', '钉在草地上')]),
     ]);
-    const sectionKey = build.concat([build.i32(0), build.i32(0), Buffer.from([47, 8])]);
+    const sectionKey = build.concat([build.i32(0), build.i32(0), Buffer.from([47, 4])]);
     const versionKey = build.concat([build.i32(0), build.i32(0), Buffer.from([44])]);
     const brokenKey = build.concat([build.i32(3), build.i32(0), Buffer.from([47, 4])]);
     const bareKey = build.concat([build.i32(4), build.i32(0), Buffer.from([49])]);
@@ -322,6 +324,81 @@ test('samples the top non-air block and leaves a broken chunk blank', async func
     assert.equal(bare.columns, null);
     assert.equal(textOf(session, 'sign', '钉在草地上').coord.y, 79);
     assert.equal(session.units.some(function (unit) { return unit.category === 'map'; }), false);
+});
+
+function diskLayer(bits, names, paint) {
+    const entries = names.map(function (name) { return palette(name); });
+    const parts = [Buffer.from([(bits << 1) & 0xfe])];
+    if (bits > 0) {
+        const perWord = Math.floor(32 / bits);
+        const words = Buffer.alloc(Math.ceil(4096 / perWord) * 4);
+        const view = new DataView(words.buffer, words.byteOffset, words.byteLength);
+        for (let i = 0; i < 4096; i++) {
+            const value = paint ? paint(i) : 0;
+            if (!value) continue;
+            const word = Math.floor(i / perWord);
+            const shift = (i % perWord) * bits;
+            view.setUint32(word * 4, (view.getUint32(word * 4, true) | (value << shift)) >>> 0, true);
+        }
+        const count = Buffer.alloc(4);
+        count.writeInt32LE(entries.length, 0);
+        parts.push(words, count);
+    }
+    entries.forEach(function (entry) { parts.push(entry); });
+    return Buffer.concat(parts);
+}
+
+function version9Subchunk(sectionY, layers) {
+    return Buffer.concat([Buffer.from([9, layers.length, sectionY & 0xff])].concat(layers));
+}
+
+test('colors a Bedrock 26.60 version 9 subchunk and leaves an unknown version blank', async function () {
+    const Subchunk = require('../src/subchunk');
+    const grass = diskLayer(1, ['minecraft:air', 'minecraft:grass_block'], function (i) {
+        return (i & 15) === 15 ? 1 : 0;
+    });
+    const water = diskLayer(0, ['minecraft:water']);
+    const surface = version9Subchunk(4, [grass, water]);
+    const decoded = Subchunk.decodeSubchunk(surface);
+    assert.equal(decoded.version, 9);
+    assert.equal(decoded.sectionY, 4);
+    assert.equal(decoded.layers[1].palette[0].name, 'minecraft:water');
+    const flat = version9Subchunk(4, [diskLayer(0, ['minecraft:grass_block'])]);
+    assert.equal(Subchunk.decodeSubchunk(flat).bits, 0);
+    const stone = version9Subchunk(-4, [diskLayer(0, ['minecraft:stone'])]);
+    const sampled = Subchunk.sample({
+        version: 42,
+        parts: new Map([[4, surface], [-4, stone]]),
+    }, 0);
+    assert.equal(sampled.failed, false);
+    assert.equal(sampled.columns[0].name, 'minecraft:grass_block');
+    assert.equal(sampled.columns[0].y, 79);
+    const blank = Subchunk.sample({ version: 42, parts: new Map([[4, Buffer.from([10, 1, 4])]]) }, 0);
+    assert.equal(blank.columns, null);
+    assert.equal(blank.failed, true);
+
+    const zipped = build.zipStored([
+        { name: 'level.dat', data: build.levelDat('26.60') },
+        { name: 'db/CURRENT', data: Buffer.from('MANIFEST-000001\n') },
+        { name: 'db/MANIFEST-000001', data: build.manifest(1) },
+        { name: 'db/000001.log', data: build.logRecord(build.writeBatch(1, [
+            { key: build.concat([build.i32(0), build.i32(0), Buffer.from([44])]), value: Buffer.from([42]) },
+            { key: build.concat([build.i32(0), build.i32(0), Buffer.from([47, 4])]), value: surface },
+            { key: build.concat([build.i32(0), build.i32(0), Buffer.from([47, 0xfc])]), value: stone },
+            { key: build.concat([build.i32(1), build.i32(0), Buffer.from([44])]), value: Buffer.from([42]) },
+            { key: build.concat([build.i32(1), build.i32(0), Buffer.from([47, 4])]), value: Buffer.from([10, 1, 4]) },
+        ])) },
+    ]);
+    const session = await openBuffer('release-26-60.mcworld', zipped);
+    const group = session.sections.get('0:0:0');
+    assert.equal(group.parts.has(-4), true);
+    assert.equal(group.parts.has(252), false);
+    const colored = Subchunk.sample(group, 0);
+    assert.equal(colored.columns[0].name, 'minecraft:grass_block');
+    assert.equal(colored.columns[0].y, 79);
+    const unknown = Subchunk.cachedSample(new Map(), session.sections, { dim: 0, x: 1, z: 0 });
+    assert.equal(unknown.failed, true);
+    assert.equal(unknown.columns, null);
 });
 
 test('markers stay local and png stays within the side limit', async function () {
