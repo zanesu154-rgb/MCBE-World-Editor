@@ -500,6 +500,17 @@ test('a cached dimension is ready without reading the world again, and zoom keep
     assert.equal((cursorY - after.y) / after.scale, worldY);
     assert.equal(View.pan(after, 5, -2).x, after.x + 5);
     assert.equal(View.zoomAt({ scale: 8, x: 0, y: 0 }, 0, 0, 2).scale, 8);
+    const far = View.gridForZoom(0.2);
+    const mid = View.gridForZoom(2);
+    const close = View.gridForZoom(10);
+    assert.equal(far.blockGrid, false);
+    assert.ok(far.chunkStep > 1);
+    assert.equal(far.screenWeight, 1);
+    assert.equal(mid.chunkStep, 1);
+    assert.equal(mid.blockGrid, false);
+    assert.equal(close.chunkStep, 1);
+    assert.equal(close.blockGrid, true);
+    assert.ok(close.screenWeight > mid.screenWeight);
 });
 
 test('scan progress reports keys before the total is known, and a table total once it is', async function () {

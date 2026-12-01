@@ -20,6 +20,7 @@
     const dims = document.getElementById('dims');
     const clearFocus = document.getElementById('clear-focus');
     const canvas = document.getElementById('map');
+    const gridCanvas = document.getElementById('map-grid');
     const hover = document.getElementById('hover');
     const markerName = document.getElementById('marker-name');
     const markerX = document.getElementById('marker-x');
@@ -214,6 +215,62 @@
         if (!result) return;
         const t = transformFor(mapKey());
         canvas.style.transform = 'translate(' + t.x + 'px,' + t.y + 'px) scale(' + t.scale + ')';
+        paintGrid();
+    }
+
+    function paintGrid() {
+        if (!gridCanvas || !mapViewport) return;
+        const width = mapViewport.clientWidth;
+        const height = mapViewport.clientHeight;
+        if (gridCanvas.width !== width) gridCanvas.width = width;
+        if (gridCanvas.height !== height) gridCanvas.height = height;
+        const ctx = gridCanvas.getContext('2d');
+        ctx.clearRect(0, 0, width, height);
+        if (!result || !result.viewMap || result.viewMap.mode !== 'world' || width < 2 || height < 2) return;
+        const map = result.viewMap;
+        const t = transformFor(mapKey());
+        const scale = t.scale || 1;
+        const plan = MCBE.View.gridForZoom(map.block * scale);
+        const x0 = (0 - t.x) / scale;
+        const x1 = (width - t.x) / scale;
+        const y0 = (0 - t.y) / scale;
+        const y1 = (height - t.y) / scale;
+        ctx.lineWidth = plan.screenWeight;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.beginPath();
+        strokeWorldLines(ctx, map, t, plan.chunkStep * 16, x0, x1, y0, y1, width, height);
+        ctx.stroke();
+        if (!plan.blockGrid) return;
+        ctx.lineWidth = plan.blockWeight;
+        ctx.strokeStyle = 'rgba(28, 25, 21, 0.28)';
+        ctx.beginPath();
+        strokeWorldLines(ctx, map, t, 1, x0, x1, y0, y1, width, height);
+        ctx.stroke();
+    }
+
+    function strokeWorldLines(ctx, map, t, stepBlocks, x0, x1, y0, y1, width, height) {
+        const scale = t.scale || 1;
+        const originX = map.minX * 16;
+        const originZ = map.minZ * 16;
+        const limitX = originX + x1 / map.block;
+        const limitZ = originZ + y1 / map.block;
+        for (let blockX = alignedStart(originX, x0 / map.block, stepBlocks); blockX <= limitX; blockX += stepBlocks) {
+            const screenX = Math.round(t.x + (blockX - originX) * map.block * scale) + 0.5;
+            if (screenX < -2 || screenX > width + 2) continue;
+            ctx.moveTo(screenX, 0);
+            ctx.lineTo(screenX, height);
+        }
+        for (let blockZ = alignedStart(originZ, y0 / map.block, stepBlocks); blockZ <= limitZ; blockZ += stepBlocks) {
+            const screenY = Math.round(t.y + (blockZ - originZ) * map.block * scale) + 0.5;
+            if (screenY < -2 || screenY > height + 2) continue;
+            ctx.moveTo(0, screenY);
+            ctx.lineTo(width, screenY);
+        }
+    }
+
+    function alignedStart(origin, viewOffsetBlocks, step) {
+        const world = origin + viewOffsetBlocks;
+        return origin + Math.ceil((world - origin) / step) * step;
     }
 
     function showSavedDimension(saved) {
@@ -501,9 +558,6 @@
                     }
                 }
             }
-            ctx.strokeStyle = 'rgba(28, 25, 21, 0.55)';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(originX + 0.5, originY + 0.5, Math.max(cell - 1, 1), Math.max(cell - 1, 1));
             if ((i & 7) === 7 || i === list.length - 1) {
                 showProgress({ stage: '地表', done: i + 1, total: list.length, chunks: list.length });
                 caption.textContent = MCBE.LevelDB.describeProgress({ stage: '地表', done: i + 1, total: list.length });
@@ -757,6 +811,7 @@
     });
     canvas.addEventListener('pointerup', function () { drag = null; });
     canvas.addEventListener('pointercancel', function () { drag = null; });
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(function () { paintGrid(); }).observe(mapViewport);
     mapViewport.addEventListener('wheel', function (event) {
         if (!result) return;
         event.preventDefault();
