@@ -432,7 +432,19 @@ test('markers stay local and png stays within the side limit', async function ()
     const rect = Export.corners(2, 2, 0, 0);
     assert.equal(rect.width, 3);
     assert.equal(rect.height, 3);
-    assert.throws(function () { Export.corners(0, 0, 1024, 0); }, /1024/);
+    assert.throws(function () { Export.corners(0, 0, 2048, 0); }, /2048/);
+    const seen = Export.viewportRect({ mode: 'world', minX: 0, minZ: 0, block: 1 }, { scale: 1, x: 0, y: 0 }, 100, 40);
+    assert.equal(seen.width, 100);
+    assert.equal(seen.height, 40);
+    assert.equal(seen.clipped, false);
+    const zoomed = Export.viewportRect({ mode: 'world', minX: 2, minZ: -1, block: 2 }, { scale: 2, x: 0, y: 0 }, 80, 40);
+    assert.equal(zoomed.minX, 32);
+    assert.equal(zoomed.width, 20);
+    assert.equal(zoomed.height, 10);
+    const clipped = Export.viewportRect({ mode: 'world', minX: 0, minZ: 0, block: 1 }, { scale: 1, x: 0, y: 0 }, 3000, 10);
+    assert.equal(clipped.width, 2048);
+    assert.equal(clipped.clipped, true);
+    assert.equal(Export.capRect(Export.blockRect(0, 0, 10, 4)).width, 11);
     const table = Export.csv([{
         categoryLabel: '告示牌', face: '正面', where: '方块', dimensionLabel: '主世界',
         coord: { x: 1, y: 2, z: 3 }, text: '他说"你好"',
