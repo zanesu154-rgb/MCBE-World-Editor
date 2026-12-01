@@ -15,9 +15,18 @@
     const clearFocus = document.getElementById('clear-focus');
     const canvas = document.getElementById('map');
     const hover = document.getElementById('hover');
+    const markerName = document.getElementById('marker-name');
+    const markerX = document.getElementById('marker-x');
+    const markerZ = document.getElementById('marker-z');
+    const markerAdd = document.getElementById('marker-add');
+    const markerQuery = document.getElementById('marker-q');
+    const markerList = document.getElementById('marker-list');
+    const pngButton = document.getElementById('png');
+    const csvButton = document.getElementById('csv');
     let result = null;
     let active = 'all';
     let hits = [];
+    let userMarkers = [];
 
     function setStatus(text) { status.textContent = text; }
 
@@ -142,6 +151,9 @@
         });
         tools.hidden = false;
         save.hidden = false;
+        try { userMarkers = MCBE.Markers.forFile(localStorage, indexed.fileName || indexed.name); }
+        catch (e) { userMarkers = []; }
+        renderMarkers();
         drawView();
         refreshSave();
         renderFilters();
@@ -156,13 +168,62 @@
     }
 
     function download(built) {
-        const blob = new Blob([built.bytes]);
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = built.name;
-        link.click();
-        setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
+        downloadBytes(built.bytes, built.name);
     }
+
+    markerAdd.addEventListener('click', function () {
+        if (!result) return;
+        const name = markerName.value.trim();
+        const x = Number(markerX.value);
+        const z = Number(markerZ.value);
+        if (!name || !Number.isInteger(x) || !Number.isInteger(z)) {
+            setStatus('标记需要名称和整数坐标');
+            return;
+        }
+        const marker = {
+            id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+            file: result.fileName || result.name,
+            name: name,
+            dim: result.grid ? 0 : result.dim,
+            x: x,
+            z: z,
+        };
+        try { MCBE.Markers.add(localStorage, marker); }
+        catch (e) { setStatus('这台浏览器不能保存标记'); return; }
+        userMarkers = MCBE.Markers.forFile(localStorage, marker.file);
+        markerName.value = '';
+        renderMarkers();
+        drawView();
+        setStatus('已保存标记「' + name + '」。它只在这台浏览器里，没有写进存档。');
+    });
+    markerQuery.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter') return;
+        const marker = MCBE.Markers.find(userMarkers, markerQuery.value);
+        if (!marker) { setStatus('没有找到这个标记'); return; }
+        jumpTo(marker);
+    });
+    pngButton.addEventListener('click', async function () {
+        if (!result) return;
+        try {
+            const rect = MCBE.Export.corners(pngX('png-x1'), pngX('png-z1'), pngX('png-x2'), pngX('png-z2'));
+            const dim = result.grid ? 0 : result.dim;
+            const bytes = await MCBE.Export.png(rect, function (x, z) {
+                return result.grid ? MCBE.Export.structureColor(result.grid, x, z) : MCBE.Export.worldColor(result, x, z, dim);
+            });
+            const base = (result.fileName || result.name || 'map').replace(/\.[^.]+$/, '');
+            downloadBytes(bytes, base + '-' + rect.minX + '_' + rect.minZ + '.png', 'image/png');
+            setStatus('已导出 ' + rect.width + ' × ' + rect.height + ' 的地表 PNG，图上没有文字。');
+        } catch (e) {
+            setStatus(e.message || String(e));
+        }
+    });
+    csvButton.addEventListener('click', function () {
+        if (!result) return;
+        const base = (result.fileName || result.name || 'texts').replace(/\.[^.]+$/, '');
+        downloadBytes(new TextEncoder().encode(MCBE.Export.csv(result.units)), base + '-texts.csv', 'text/csv');
+        setStatus('已下载文字清单。长句在 CSV 里，不在 PNG 上。');
+    });
+    function pngX(id) { return document.getElementById(id).value; }
 
     async function openFile(file) {
         setStatus('正在读取 ' + file.name + ' …');
@@ -237,6 +298,8 @@
                 ctx.fill();
                 hits.push({ px: px - 6, py: py - 6, w: 12, h: 12, x: Number(parts[0]), z: Number(parts[1]), text: list.length });
             });
+            result.viewMap = { mode: 'structure', minX: grid.minX, minZ: grid.minZ, cell: cell, block: cell };
+            paintUserMarkers();
             caption.textContent = grid.origin
                 ? '结构俯视（第一层非空气）。格子是结构内坐标。世界原点 ' + grid.origin.x + ', ' + grid.origin.y + ', ' + grid.origin.z + '。'
                 : '结构俯视。没有世界坐标，原点是结构内 (0, 0)。';
@@ -351,7 +414,79 @@
             ctx.fillStyle = mark.kind === 'player' ? '#2f6f4e' : '#2458a6';
             ctx.fillRect(px - 3, py - 3, 6, 6);
         });
+        result.viewMap = { mode: 'world', minX: minX, minZ: minZ, cell: cell, block: cell / 16 };
+        paintUserMarkers();
         caption.textContent = '地表：' + list.length + ' 个区块，其中 ' + uncolored + ' 个未能上色（留空）。文字钉在告示牌、成书和 NPC 上。';
+    }
+
+    function markerPixel(x, z) {
+        const map = result.viewMap;
+        if (!map) return null;
+        if (map.mode === 'structure') {
+            if (x < map.minX || z < map.minZ) return null;
+            return { px: (x - map.minX) * map.cell + map.cell / 2, py: (z - map.minZ) * map.cell + map.cell / 2 };
+        }
+        const cx = Math.floor(x / 16);
+        const cz = Math.floor(z / 16);
+        const lx = ((x % 16) + 16) % 16;
+        const lz = ((z % 16) + 16) % 16;
+        return {
+            px: (cx - map.minX) * map.cell + (lx + 0.5) * map.block,
+            py: (cz - map.minZ) * map.cell + (lz + 0.5) * map.block,
+        };
+    }
+
+    function paintUserMarkers() {
+        const ctx = canvas.getContext('2d');
+        userMarkers.forEach(function (marker) {
+            if (!result.grid && marker.dim !== result.dim) return;
+            const at = markerPixel(marker.x, marker.z);
+            if (!at) return;
+            ctx.strokeStyle = '#2458a6';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(at.px - 5, at.py - 5, 10, 10);
+            hits.push({ px: at.px - 6, py: at.py - 6, w: 12, h: 12, x: marker.x, z: marker.z, marker: marker, dim: marker.dim });
+        });
+    }
+
+    function renderMarkers() {
+        markerList.innerHTML = '';
+        userMarkers.forEach(function (marker) {
+            const item = document.createElement('li');
+            const jump = document.createElement('button');
+            jump.type = 'button';
+            jump.textContent = marker.name + ' ' + marker.x + ', ' + marker.z;
+            jump.addEventListener('click', function () { jumpTo(marker); });
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.textContent = '删除';
+            del.addEventListener('click', function () {
+                MCBE.Markers.remove(localStorage, marker.id);
+                userMarkers = MCBE.Markers.forFile(localStorage, result.fileName || result.name);
+                renderMarkers();
+                drawView();
+            });
+            item.append(jump, del);
+            markerList.appendChild(item);
+        });
+    }
+
+    function jumpTo(marker) {
+        if (!result.grid) result.dim = marker.dim;
+        result.focus = { kind: 'cell', x: marker.x, z: marker.z, dim: result.grid ? null : marker.dim };
+        drawView();
+        renderRows();
+        document.getElementById('list').scrollIntoView({ block: 'nearest' });
+        setStatus('已跳到 ' + marker.name + '（' + marker.x + ', ' + marker.z + '）');
+    }
+
+    function downloadBytes(bytes, name, type) {
+        const blob = new Blob([bytes], { type: type || 'application/octet-stream' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = name;
+        link.click();
+        setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
     }
 
     function hitAt(event) {
@@ -372,8 +507,10 @@
             hover.textContent = hit.column.name + (hit.column.states ? '（' + hit.column.states + '）' : '') + ' · ' + hit.x + ', ' + hit.column.y + ', ' + hit.z;
         } else if (hit.block) {
             hover.textContent = hit.block.name + (hit.block.states ? '（' + hit.block.states + '）' : '') + ' · ' + hit.x + ', ' + hit.block.y + ', ' + hit.z;
-        } else if (hit.pin) {
+        }         else if (hit.pin) {
             hover.textContent = '文字 · ' + hit.x + ', ' + hit.z + ' · ' + hit.pin + ' 条';
+        } else if (hit.marker) {
+            hover.textContent = '标记 · ' + hit.marker.name + ' · ' + hit.x + ', ' + hit.z;
         } else if (hit.chunk) {
             hover.textContent = '区块 ' + hit.chunk.x + ', ' + hit.chunk.z + ' · 方块约 ' + (hit.chunk.x * 16) + ', ' + (hit.chunk.z * 16);
         } else if (result.grid) {
@@ -383,7 +520,8 @@
     canvas.addEventListener('click', function (event) {
         const hit = hitAt(event);
         if (!hit || !result) return;
-        if (hit.pin) result.focus = { kind: 'cell', x: hit.x, z: hit.z, dim: hit.dim };
+        if (hit.marker) jumpTo(hit.marker);
+        else if (hit.pin) result.focus = { kind: 'cell', x: hit.x, z: hit.z, dim: hit.dim };
         else if (hit.column) result.focus = { kind: 'cell', x: hit.x, z: hit.z, dim: hit.chunk.dim };
         else if (hit.chunk) result.focus = { kind: 'chunk', dim: hit.chunk.dim, cx: hit.chunk.x, cz: hit.chunk.z };
         else result.focus = { kind: 'cell', x: hit.x, z: hit.z };

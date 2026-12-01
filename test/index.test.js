@@ -323,6 +323,38 @@ test('samples the top non-air block and leaves a broken chunk blank', async func
     assert.equal(session.units.some(function (unit) { return unit.category === 'map'; }), false);
 });
 
+test('markers stay local and png stays within the side limit', async function () {
+    const Markers = require('../src/markers');
+    const Export = require('../src/export');
+    const memory = {
+        store: {},
+        getItem: function (key) { return this.store[key] || null; },
+        setItem: function (key, value) { this.store[key] = value; },
+    };
+    Markers.add(memory, { id: 'a', file: 'trial.mcworld', name: '农田', x: 10, z: -4, dim: 0 });
+    Markers.add(memory, { id: 'b', file: 'other.mcworld', name: '农田', x: 1, z: 1, dim: 0 });
+    assert.equal(Markers.forFile(memory, 'trial.mcworld').length, 1);
+    assert.equal(Markers.find(Markers.forFile(memory, 'trial.mcworld'), '农').z, -4);
+    const rect = Export.corners(2, 2, 0, 0);
+    assert.equal(rect.width, 3);
+    assert.equal(rect.height, 3);
+    assert.throws(function () { Export.corners(0, 0, 1024, 0); }, /1024/);
+    const table = Export.csv([{
+        categoryLabel: '告示牌', face: '正面', where: '方块', dimensionLabel: '主世界',
+        coord: { x: 1, y: 2, z: 3 }, text: '他说"你好"',
+    }]);
+    assert.match(table, /他说""你好""/);
+    assert.doesNotMatch(table, /农田/);
+    const image = await Export.png(Export.corners(0, 0, 1, 0), function (x) { return x === 0 ? '#5f8f3e' : '#f7f3ea'; });
+    assert.equal(image[0], 137);
+    assert.equal(image[1], 80);
+    assert.equal(image[2], 78);
+    assert.equal(image[3], 71);
+    const view = new DataView(image.buffer, image.byteOffset, image.byteLength);
+    assert.equal(view.getUint32(16), 2);
+    assert.equal(view.getUint32(20), 1);
+});
+
 test('reads a zlib compressed table block', async function () {
     const key = Buffer.from('k');
     const value = Buffer.from('zlib-ok');
