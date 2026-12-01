@@ -244,6 +244,7 @@
         const man = parseManifest(files.get(current));
         const latest = new Map();
         const chunkLatest = new Map();
+        const terrainLatest = new Map();
         let maxSeq = man.lastSeq;
 
         function put(key, seq, type, value) {
@@ -253,6 +254,18 @@
                 const id = hex(key);
                 const prev = chunkLatest.get(id);
                 if (!prev || seq > prev.seq) chunkLatest.set(id, { seq: seq, type: type, chunk: chunk });
+                const terrain = terrainFromKey(key, chunk);
+                if (terrain) {
+                    const old = terrainLatest.get(id);
+                    if (!old || seq > old.seq) {
+                        terrainLatest.set(id, {
+                            seq: seq,
+                            type: type,
+                            terrain: terrain,
+                            value: type === 1 && value ? value.slice() : null,
+                        });
+                    }
+                }
             }
             if (filter && !filter(key)) return;
             const id = hex(key);
@@ -302,6 +315,18 @@
             seenChunks.add(id);
             chunks.push(entry.chunk);
         });
+        const sections = new Map();
+        terrainLatest.forEach(function (entry) {
+            if (entry.type !== 1 || !entry.value) return;
+            const id = entry.terrain.chunk.dim + ':' + entry.terrain.chunk.x + ':' + entry.terrain.chunk.z;
+            let group = sections.get(id);
+            if (!group) {
+                group = { version: null, parts: new Map() };
+                sections.set(id, group);
+            }
+            if (entry.terrain.tag === 44 && entry.value.length) group.version = entry.value[0];
+            if (entry.terrain.tag === 47) group.parts.set(entry.terrain.sub, entry.value);
+        });
         return {
             info: {
                 manifest: current,
@@ -314,7 +339,15 @@
             },
             entries: function () { return live; },
             chunks: chunks,
+            sections: sections,
         };
+    }
+
+    function terrainFromKey(key, chunk) {
+        const indexed = key.length === 10 || key.length === 14;
+        const tag = key[key.length - (indexed ? 2 : 1)];
+        if (tag !== 44 && tag !== 47) return null;
+        return { chunk: chunk, tag: tag, sub: indexed ? key[key.length - 1] : null };
     }
 
     function startsWithAscii(key, text) {

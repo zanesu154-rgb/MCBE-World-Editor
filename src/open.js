@@ -76,6 +76,7 @@
         indexed.fileName = sourceName;
         indexed.dbInfo = db.info;
         indexed.chunks = db.chunks || [];
+        indexed.sections = db.sections || new Map();
         indexed.markers = Overview.markers(levelRecord.tags, records);
         indexed.grid = null;
         indexed.edit = function (id, text) { return TextIndex.edit(indexed.units, id, text); };
