@@ -19,6 +19,13 @@
     const caption = document.getElementById('view-caption');
     const dims = document.getElementById('dims');
     const clearFocus = document.getElementById('clear-focus');
+    const gridToggle = document.getElementById('grid-toggle');
+    const rowEditor = document.getElementById('row-editor');
+    const rowEditorMeta = document.getElementById('row-editor-meta');
+    const rowEditorText = document.getElementById('row-editor-text');
+    const rowEditorSave = document.getElementById('row-editor-save');
+    const rowEditorClose = document.getElementById('row-editor-close');
+    const rowEditorError = document.getElementById('row-editor-error');
     const canvas = document.getElementById('map');
     const gridCanvas = document.getElementById('map-grid');
     const hover = document.getElementById('hover');
@@ -34,6 +41,9 @@
     let active = 'all';
     let hits = [];
     let userMarkers = [];
+    let openUnitId = null;
+    let gridOn = true;
+    try { gridOn = MCBE.View.gridShown(localStorage.getItem('mcbe-show-grid')); } catch (e) { gridOn = true; }
 
     function setStatus(text) { status.textContent = text; }
 
@@ -113,42 +123,69 @@
         }
         units.forEach(function (unit) {
             const row = document.createElement('tr');
-            if (rowMatchesFocus(unit)) row.className = 'row-selected';
+            row.dataset.id = unit.id;
+            if (rowMatchesFocus(unit)) row.classList.add('row-selected');
+            if (unit.id === openUnitId) row.classList.add('row-open');
             [unit.categoryLabel + (unit.face ? ' · ' + unit.face : ''), unit.where || '', [unit.dimensionLabel, unit.coordText].filter(Boolean).join(' ')].forEach(function (value) {
                 const cell = document.createElement('td');
                 cell.textContent = value;
                 row.appendChild(cell);
             });
             const textCell = document.createElement('td');
-            const input = document.createElement('textarea');
-            input.value = unit.text;
-            input.setAttribute('aria-label', unit.categoryLabel + ' ' + (unit.face || ''));
-            if (unit.edited) input.classList.add('edited');
-            const error = document.createElement('div');
-            error.className = 'row-error';
-            input.addEventListener('change', function () {
-                try {
-                    result.edit(unit.id, input.value);
-                    input.classList.toggle('edited', !!unit.edited);
-                    error.textContent = '';
-                    refreshSave();
-                } catch (e) {
-                    error.textContent = e.message || String(e);
-                }
-            });
-            textCell.append(input);
+            const preview = document.createElement('div');
+            preview.className = 'cell-preview' + (unit.edited ? ' edited' : '');
+            preview.textContent = unit.text;
+            textCell.appendChild(preview);
             if (unit.rawtext) {
                 const tag = document.createElement('span');
                 tag.className = 'tag';
                 tag.textContent = 'rawtext';
                 textCell.appendChild(tag);
             }
-            textCell.appendChild(error);
             row.appendChild(textCell);
+            row.addEventListener('click', function () { openEditor(unit); });
             body.appendChild(row);
         });
         const selected = body.querySelector('.row-selected');
         if (selected) selected.scrollIntoView({ block: 'nearest' });
+    }
+
+    function openEditor(unit) {
+        openUnitId = unit.id;
+        rowEditor.hidden = false;
+        rowEditorMeta.textContent = [unit.categoryLabel, unit.face, unit.where, unit.dimensionLabel, unit.coordText].filter(Boolean).join(' · ');
+        rowEditorText.value = unit.text;
+        const command = unit.category === 'command';
+        rowEditorText.classList.toggle('command-line', command);
+        rowEditorText.wrap = command ? 'off' : 'soft';
+        rowEditorError.textContent = '';
+        body.querySelectorAll('tr').forEach(function (row) {
+            row.classList.toggle('row-open', row.dataset.id === unit.id);
+        });
+        rowEditor.scrollIntoView({ block: 'nearest' });
+    }
+
+    function closeEditor() {
+        openUnitId = null;
+        rowEditor.hidden = true;
+        rowEditorText.value = '';
+        rowEditorError.textContent = '';
+        body.querySelectorAll('tr.row-open').forEach(function (row) { row.classList.remove('row-open'); });
+    }
+
+    function saveOpenEditor() {
+        if (!result || !openUnitId) return;
+        const unit = result.units.find(function (item) { return item.id === openUnitId; });
+        if (!unit) return;
+        try {
+            result.edit(unit.id, rowEditorText.value);
+            rowEditorError.textContent = '';
+            refreshSave();
+            renderRows();
+            openEditor(unit);
+        } catch (e) {
+            rowEditorError.textContent = e.message || String(e);
+        }
     }
 
     function show(indexed) {
@@ -157,6 +194,7 @@
         result.dim = 0;
         active = 'all';
         q.value = '';
+        closeEditor();
         const bits = [indexed.kind === 'structure' ? '结构' : '世界', indexed.name, indexed.units.length + ' 条文字'];
         if (indexed.db) bits.push('数据库键 ' + indexed.db.keys + ' 条');
         summary.hidden = false;
@@ -226,7 +264,7 @@
         if (gridCanvas.height !== height) gridCanvas.height = height;
         const ctx = gridCanvas.getContext('2d');
         ctx.clearRect(0, 0, width, height);
-        if (!result || !result.viewMap || result.viewMap.mode !== 'world' || width < 2 || height < 2) return;
+        if (!gridOn || !result || !result.viewMap || result.viewMap.mode !== 'world' || width < 2 || height < 2) return;
         const map = result.viewMap;
         const t = transformFor(mapKey());
         const scale = t.scale || 1;
@@ -845,6 +883,15 @@
         renderRows();
         showSelection();
     });
+    gridToggle.setAttribute('aria-pressed', gridOn ? 'true' : 'false');
+    gridToggle.addEventListener('click', function () {
+        gridOn = !gridOn;
+        gridToggle.setAttribute('aria-pressed', gridOn ? 'true' : 'false');
+        try { localStorage.setItem('mcbe-show-grid', gridOn ? '1' : '0'); } catch (e) { /* 这台浏览器不记住网格开关 */ }
+        paintGrid();
+    });
+    rowEditorSave.addEventListener('click', saveOpenEditor);
+    rowEditorClose.addEventListener('click', closeEditor);
     const editorResize = document.getElementById('editor-resize');
     editorResize.addEventListener('pointerdown', function (event) {
         event.preventDefault();

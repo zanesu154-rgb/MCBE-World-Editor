@@ -511,6 +511,9 @@ test('a cached dimension is ready without reading the world again, and zoom keep
     assert.equal(close.chunkStep, 1);
     assert.equal(close.blockGrid, true);
     assert.ok(close.screenWeight > mid.screenWeight);
+    assert.equal(View.gridShown(null), true);
+    assert.equal(View.gridShown('1'), true);
+    assert.equal(View.gridShown('0'), false);
 });
 
 test('scan progress reports keys before the total is known, and a table total once it is', async function () {

@@ -49,5 +49,9 @@
         };
     }
 
-    return { zoomAt, pan, gridForZoom };
+    function gridShown(stored) {
+        return stored !== '0';
+    }
+
+    return { zoomAt, pan, gridForZoom, gridShown };
 });
