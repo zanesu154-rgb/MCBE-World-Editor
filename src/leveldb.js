@@ -365,7 +365,8 @@
         const indexed = key.length === 10 || key.length === 14;
         const tag = key[key.length - (indexed ? 2 : 1)];
         if (tag !== 44 && tag !== 47) return null;
-        return { chunk: chunk, tag: tag, sub: indexed ? key[key.length - 1] : null };
+        const raw = indexed ? key[key.length - 1] : null;
+        return { chunk: chunk, tag: tag, sub: raw == null ? null : (raw << 24) >> 24 };
     }
 
     function startsWithAscii(key, text) {
