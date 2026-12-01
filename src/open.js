@@ -45,17 +45,39 @@
             if (text) levelName = text;
         }
         const db = await LevelDB.openDb(dbFiles, TextIndex.wantKey, options);
+        const entries = db.entries();
         const records = [];
-        db.entries().forEach(function (entry) {
+        for (let i = 0; i < entries.length; i++) {
+            if (options && options.signal && options.signal.aborted) throw new Error('已取消');
+            if (options && options.onProgress && i % 250 === 0) {
+                options.onProgress({
+                    stage: '文字',
+                    done: i,
+                    total: entries.length,
+                    keys: db.info.keys,
+                    chunks: (db.chunks || []).length,
+                });
+            }
+            if (i % 250 === 0) await new Promise(function (resolve) { setTimeout(resolve, 0); });
+            const entry = entries[i];
             const rec = { key: entry.key, value: entry.value, tags: [] };
             if (entry.key.length >= 4 && entry.key[0] === 109 && entry.key[1] === 97 && entry.key[2] === 112 && entry.key[3] === 95) {
                 records.push(rec);
-                return;
+                continue;
             }
             try { rec.tags = NBT.readAll(entry.value); }
             catch (e) { rec.error = e.message; }
             records.push(rec);
-        });
+        }
+        if (options && options.onProgress) {
+            options.onProgress({
+                stage: '文字',
+                done: entries.length,
+                total: entries.length,
+                keys: db.info.keys,
+                chunks: (db.chunks || []).length,
+            });
+        }
         let levelTags = [];
         let headerFromDat = true;
         try {
@@ -90,7 +112,7 @@
 
     async function openBuffer(fileName, bytes, options) {
         if (options && options.signal && options.signal.aborted) throw new Error('已取消');
-        if (options && options.onProgress) options.onProgress({ stage: '打开', done: 0, total: 1 });
+        if (options && options.onProgress) options.onProgress({ stage: '打开', done: 0, total: null, keys: 0, chunks: 0 });
         const lower = fileName.toLowerCase();
         if (lower.endsWith('.mcstructure')) {
             let tags;

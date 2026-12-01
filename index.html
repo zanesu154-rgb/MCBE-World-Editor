@@ -21,7 +21,11 @@
             <p>也可以把文件拖到这里。</p>
         </section>
         <p id="status" class="status" role="status"></p>
-        <button id="cancel" type="button" hidden>取消读取</button>
+        <div id="progress-wrap" class="progress-wrap" hidden>
+            <progress id="load-progress" aria-labelledby="progress-label"></progress>
+            <p id="progress-label"></p>
+            <button id="cancel" type="button">取消读取</button>
+        </div>
         <p class="note">游戏内尚未验收：告示牌正反面、箱子和讲台里的成书、导入结构后的牌子、世界列表里的名字。浏览器测试不能代替进游戏看一眼。</p>
         <section id="summary" class="summary" hidden></section>
         <section id="view" class="view" hidden>
