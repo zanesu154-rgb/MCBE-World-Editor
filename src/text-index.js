@@ -55,19 +55,36 @@
         return true;
     }
 
-    function isTranslationKey(text) {
+    /* Same gate as tianji-turn-addon's world text report (MIT): skip keys,
+     * formatting-only marks, numbers, and technical ids. A rawtext/translate
+     * JSON blob is still included, because those fields show the key itself. */
+    function isLikelyKey(text) {
         if (typeof text !== 'string') return false;
-        const plain = text.replace(/§./g, '').trim();
-        if (!plain || /\s/.test(plain)) return false;
-        if (/^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(plain)) return true;
-        if (/^%[A-Za-z0-9_.:-]+$/.test(plain)) return true;
-        return /^[A-Za-z0-9_.:%-]+$/.test(plain) && /[.:]/.test(plain);
+        const plain = text.trim();
+        if (!plain || /\s/.test(plain) || plain.includes('§')) return false;
+        if (/[぀-ヿ㐀-䶿一-鿿가-힯]/.test(plain)) return false;
+        if (!/^[\p{L}\p{N}_\-:]+(\.[\p{L}\p{N}_\-:]+)+$/u.test(plain)) return false;
+        if (/^[\d.]+$/.test(plain)) return false;
+        if (/\.(png|jpe?g|tga|json|js|mjs|ogg|wav|fsb|mcfunction|lang|material)$/i.test(plain)) return false;
+        return plain.split('.').filter(function (seg) { return /\p{L}/u.test(seg); }).length >= 2;
+    }
+
+    function isTranslationKey(text) {
+        if (typeof text === 'string' && /^\s*%[A-Za-z]/.test(text) && isLikelyKey(text.trim().slice(1))) return true;
+        return isLikelyKey(text);
+    }
+
+    function isPunctText(text) {
+        const plain = String(text).replace(/§./g, '').replace(/\s+/g, '');
+        return /^[?!？！.。…‽¿¡~～]{1,12}$/.test(plain) && /[?!？！…‽]|\.\.\./.test(plain);
     }
 
     function needsLocalization(text) {
-        if (typeof text !== 'string') return false;
+        if (typeof text !== 'string' || isTranslationKey(text)) return false;
         const plain = text.replace(/§./g, '').trim();
-        return !!plain && !isTranslationKey(plain);
+        if (!(/\p{L}/u.test(plain) || isPunctText(plain))) return false;
+        if (/^[\w.:-]+$/.test(plain) && /[_:]/.test(plain)) return false;
+        return true;
     }
 
     function coord(compound) {
@@ -107,7 +124,7 @@
         if ((unit.category === 'command' || unit.category === 'world') && !String(unit.stored || '').trim()) return;
         unit.text = shown.text;
         unit.rawtext = shown.rawtext;
-        unit.needsLocalization = needsLocalization(shown.text);
+        unit.needsLocalization = needsLocalization(unit.stored);
         unit.categoryLabel = CATEGORY[unit.category] || unit.category;
         this.units.push(unit);
     };
@@ -468,7 +485,7 @@
         const shown = visible(stored);
         unit.text = shown.text;
         unit.rawtext = shown.rawtext;
-        unit.needsLocalization = needsLocalization(shown.text);
+        unit.needsLocalization = needsLocalization(stored);
         unit.edited = true;
         return unit;
     }

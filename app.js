@@ -112,6 +112,7 @@
         }
         units.forEach(function (unit) {
             const row = document.createElement('tr');
+            if (rowMatchesFocus(unit)) row.className = 'row-selected';
             [unit.categoryLabel + (unit.face ? ' · ' + unit.face : ''), unit.where || '', [unit.dimensionLabel, unit.coordText].filter(Boolean).join(' ')].forEach(function (value) {
                 const cell = document.createElement('td');
                 cell.textContent = value;
@@ -145,6 +146,8 @@
             row.appendChild(textCell);
             body.appendChild(row);
         });
+        const selected = body.querySelector('.row-selected');
+        if (selected) selected.scrollIntoView({ block: 'nearest' });
     }
 
     function show(indexed) {
@@ -221,6 +224,7 @@
         result.viewMap = saved.viewMap;
         caption.textContent = saved.caption;
         paintUserMarkers();
+        paintSelection();
         applyMapTransform();
         finishLoad();
     }
@@ -497,6 +501,9 @@
                     }
                 }
             }
+            ctx.strokeStyle = 'rgba(28, 25, 21, 0.55)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(originX + 0.5, originY + 0.5, Math.max(cell - 1, 1), Math.max(cell - 1, 1));
             if ((i & 7) === 7 || i === list.length - 1) {
                 showProgress({ stage: '地表', done: i + 1, total: list.length, chunks: list.length });
                 caption.textContent = MCBE.LevelDB.describeProgress({ stage: '地表', done: i + 1, total: list.length });
@@ -547,6 +554,7 @@
             caption: captionText,
         });
         paintUserMarkers();
+        paintSelection();
         caption.textContent = captionText;
         if (token === colorToken) finishLoad();
         }
@@ -571,15 +579,92 @@
 
     function paintUserMarkers() {
         const ctx = canvas.getContext('2d');
+        const radius = Math.max(9, result.viewMap && result.viewMap.block ? result.viewMap.block * 0.85 : 9);
         userMarkers.forEach(function (marker) {
             if (!result.grid && marker.dim !== result.dim) return;
             const at = markerPixel(marker.x, marker.z);
             if (!at) return;
-            ctx.strokeStyle = '#2458a6';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(at.px - 5, at.py - 5, 10, 10);
-            hits.push({ px: at.px - 6, py: at.py - 6, w: 12, h: 12, x: marker.x, z: marker.z, marker: marker, dim: marker.dim });
+            ctx.beginPath();
+            ctx.fillStyle = '#1d4f91';
+            ctx.arc(at.px, at.py, radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = '#fffdf8';
+            ctx.stroke();
+            ctx.font = 'bold 14px "Segoe UI", "Noto Sans SC", sans-serif';
+            ctx.textBaseline = 'middle';
+            ctx.lineWidth = 4;
+            ctx.strokeText(marker.name, at.px + radius + 4, at.py);
+            ctx.fillStyle = '#1d4f91';
+            ctx.fillText(marker.name, at.px + radius + 4, at.py);
+            hits.push({
+                px: at.px - radius,
+                py: at.py - radius,
+                w: radius * 2 + 12 + marker.name.length * 14,
+                h: radius * 2,
+                x: marker.x,
+                z: marker.z,
+                marker: marker,
+                dim: marker.dim,
+            });
         });
+    }
+
+    function selectionBox() {
+        if (!result || !result.focus || !result.viewMap || result.viewMap.mode !== 'world') return null;
+        const map = result.viewMap;
+        if (result.focus.kind === 'chunk') {
+            return {
+                px: (result.focus.cx - map.minX) * map.cell,
+                py: (result.focus.cz - map.minZ) * map.cell,
+                w: map.cell,
+                h: map.cell,
+            };
+        }
+        const x = result.focus.x;
+        const z = result.focus.z;
+        const cx = Math.floor(x / 16);
+        const cz = Math.floor(z / 16);
+        const lx = ((x % 16) + 16) % 16;
+        const lz = ((z % 16) + 16) % 16;
+        return {
+            px: (cx - map.minX) * map.cell + lx * map.block,
+            py: (cz - map.minZ) * map.cell + lz * map.block,
+            w: map.block,
+            h: map.block,
+        };
+    }
+
+    function paintSelection() {
+        const box = selectionBox();
+        if (!box) return;
+        const ctx = canvas.getContext('2d');
+        ctx.save();
+        ctx.strokeStyle = '#c2410c';
+        ctx.lineWidth = Math.max(3, box.w / 5);
+        ctx.strokeRect(box.px + 1, box.py + 1, Math.max(box.w - 2, 1), Math.max(box.h - 2, 1));
+        ctx.fillStyle = 'rgba(194, 65, 12, 0.28)';
+        ctx.fillRect(box.px, box.py, box.w, box.h);
+        ctx.restore();
+    }
+
+    function showSelection() {
+        const saved = result && result.dimViews && result.dimViews.get(result.dim);
+        if (saved && result.viewMap && result.viewMap.mode === 'world') {
+            canvas.getContext('2d').drawImage(saved.image, 0, 0);
+            hits = saved.hits.slice();
+        }
+        paintUserMarkers();
+        paintSelection();
+    }
+
+    function rowMatchesFocus(unit) {
+        if (!result.focus || !unit.coord) return false;
+        if (result.focus.kind === 'chunk') {
+            if (Math.floor(unit.coord.x / 16) !== result.focus.cx || Math.floor(unit.coord.z / 16) !== result.focus.cz) return false;
+        } else if (unit.coord.x !== result.focus.x || unit.coord.z !== result.focus.z) return false;
+        if (result.focus.dim != null && unit.dimension != null && unit.dimension !== result.focus.dim) return false;
+        return true;
     }
 
     function renderMarkers() {
@@ -696,14 +781,38 @@
         else result.focus = { kind: 'cell', x: hit.x, z: hit.z };
         clearFocus.hidden = false;
         renderRows();
-        document.getElementById('list').scrollIntoView({ block: 'nearest' });
+        showSelection();
     });
     clearFocus.addEventListener('click', function () {
         if (!result) return;
         result.focus = null;
         clearFocus.hidden = true;
         renderRows();
+        showSelection();
     });
+    const editorResize = document.getElementById('editor-resize');
+    editorResize.addEventListener('pointerdown', function (event) {
+        event.preventDefault();
+        const startX = event.clientX;
+        const startW = editor.getBoundingClientRect().width;
+        function move(ev) {
+            const next = Math.min(Math.round(window.innerWidth * 0.72), Math.max(260, startW + (startX - ev.clientX)));
+            document.documentElement.style.setProperty('--editor-width', next + 'px');
+        }
+        function up(ev) {
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', up);
+            const width = Math.round(editor.getBoundingClientRect().width);
+            try { localStorage.setItem('mcbe-editor-width', String(width)); } catch (e) { /* 这台浏览器不保存宽度 */ }
+            void ev;
+        }
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+    });
+    try {
+        const savedWidth = Number(localStorage.getItem('mcbe-editor-width'));
+        if (savedWidth >= 260 && savedWidth <= 1200) document.documentElement.style.setProperty('--editor-width', savedWidth + 'px');
+    } catch (e) { /* 没有已保存的宽度 */ }
 
     save.addEventListener('click', async function () {
         if (!result) return;
