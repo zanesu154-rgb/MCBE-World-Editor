@@ -45,6 +45,7 @@
     const pngView = document.getElementById('png-view');
     const selectModeButton = document.getElementById('select-mode');
     const pngSelection = document.getElementById('png-selection');
+    const clearSelectionButton = document.getElementById('clear-selection');
     const csvButton = document.getElementById('csv');
     let result = null;
     let active = 'all';
@@ -113,6 +114,7 @@
                 if (Math.floor(unit.coord.x / 16) !== result.focus.cx || Math.floor(unit.coord.z / 16) !== result.focus.cz) return false;
                 if (unit.dimension != null && unit.dimension !== result.focus.dim) return false;
             }
+            if (exportRect && !unitInSelection(unit)) return false;
             if (!query) return true;
             return [unit.categoryLabel, unit.where, unit.coordText, unit.dimensionLabel, unit.text, unit.face]
                 .join('\n').toLowerCase().includes(query);
@@ -454,6 +456,10 @@
         selectModeButton.setAttribute('aria-pressed', selectMode ? 'true' : 'false');
         canvas.classList.toggle('selecting', selectMode);
         setStatus(selectMode ? '框选已开。在地图上拖一块矩形，再导出选区。Ctrl 拖动仍然是平移。' : '框选已关。单击仍然选中格子。');
+    });
+    clearSelectionButton.addEventListener('click', function () {
+        if (!exportRect) return;
+        clearMapSelection();
     });
     pngSelection.addEventListener('click', async function () {
         if (!result || !exportRect) return;
@@ -931,10 +937,16 @@
         if (selectDrag && result && result.viewMap) {
             if (Math.abs(event.clientX - selectDrag.sx) + Math.abs(event.clientY - selectDrag.sy) >= 4) selectDrag.moved = true;
             if (!selectDrag.moved) return;
+            if (!selectDrag.announced) {
+                selectDrag.announced = true;
+                setStatus('文字列表只显示框里的方块。清除选区后恢复全部。');
+            }
             const block = blockFromEvent(event);
             exportRect = MCBE.Export.blockRect(selectDrag.x, selectDrag.z, block.x, block.z);
             pngSelection.disabled = false;
+            clearSelectionButton.disabled = false;
             paintGrid();
+            refreshSelectionViews();
             return;
         }
         if (!drag || !result) return;
@@ -993,8 +1005,30 @@
     rowEditorSave.addEventListener('click', saveOpenEditor);
     rowEditorClose.addEventListener('click', closeEditor);
 
+    function unitInSelection(unit) {
+        if (!exportRect) return true;
+        if (!unit.coord) return false;
+        if (!result.grid && unit.dimension != null && result.dim != null && unit.dimension !== result.dim) return false;
+        return MCBE.Export.containsBlock(exportRect, unit.coord.x, unit.coord.z);
+    }
+
+    function refreshSelectionViews() {
+        if (!result) return;
+        renderRows();
+        if (langWindow.open) renderLang();
+    }
+
+    function clearMapSelection() {
+        exportRect = null;
+        pngSelection.disabled = true;
+        clearSelectionButton.disabled = true;
+        paintGrid();
+        refreshSelectionViews();
+        setStatus('已清除选区，文字列表恢复全部。');
+    }
+
     function langRows() {
-        return result ? result.units.filter(function (unit) { return unit.langKey; }) : [];
+        return result ? result.units.filter(function (unit) { return unit.langKey && unitInSelection(unit); }) : [];
     }
 
     function renderLang() {
