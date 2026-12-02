@@ -92,8 +92,8 @@
     </main>
     <dialog id="lang-window">
         <h2>翻译键</h2>
-        <p class="note">这里是可以做成翻译键的告示牌、成书正文、NPC 文字，以及 title / tellraw / say 里的句子。改译文后可以导出 .lang，或导入 .lang 一次写回世界文字。下载副本仍用侧栏按钮。</p>
-        <div id="lang-list" class="lang-list"></div>
+        <p class="note">一份 .lang。告示牌、已签名成书正文、NPC 文字，以及 title / tellraw / say 的句子在这里。书名、物品名、箱子名和计分板显示名只留在需要汉化。导入只替换这页文字。写回这些译文才改世界。下载副本仍用侧栏按钮。</p>
+        <textarea id="lang-editor" class="lang-editor" spellcheck="false" wrap="off" aria-label="翻译键"></textarea>
         <div class="row-editor-bar">
             <button id="lang-apply" type="button">写回这些译文</button>
             <button id="lang-export" type="button">导出 .lang</button>

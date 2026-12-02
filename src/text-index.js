@@ -232,9 +232,28 @@
     function needsLocalization(text, category) {
         if (category === 'command' || isCommandString(text)) {
             const message = commandMessage(text);
-            return !!(message && passesGate(message.text));
+            if (!message || message.write) return false;
+            return passesGate(message.text);
         }
+        if (category === 'sign' || category === 'npc') return false;
         return passesGate(text);
+    }
+
+    function markLiteral(unit) {
+        if (unit.langKey || unit.category === 'sign' || unit.category === 'npc' || unit.face === '命令方块名称') {
+            unit.needsLocalization = false;
+            return;
+        }
+        if (unit.category === 'book' && /^成书第/.test(unit.face || '')) {
+            unit.needsLocalization = false;
+            return;
+        }
+        if (unit.category === 'command') {
+            const message = commandMessage(unit.stored);
+            unit.needsLocalization = !!(message && !message.write && passesGate(message.text));
+            return;
+        }
+        unit.needsLocalization = passesGate(visible(unit.stored).text);
     }
 
     function langBase(unit) {
@@ -669,13 +688,13 @@
         const shown = visible(stored);
         unit.text = shown.text;
         unit.rawtext = shown.rawtext;
-        unit.needsLocalization = needsLocalization(stored, unit.category);
         if (unit.langKey) {
             if (unit.category === 'command') {
                 const message = commandMessage(stored);
                 if (message) unit.langValue = message.text;
             } else unit.langValue = shown.text;
         }
+        markLiteral(unit);
         unit.edited = true;
         return unit;
     }
@@ -693,7 +712,7 @@
             unit.text = shown.text;
             unit.rawtext = shown.rawtext;
             unit.langValue = value;
-            unit.needsLocalization = needsLocalization(stored, 'command');
+            markLiteral(unit);
             unit.edited = true;
             return true;
         }
@@ -775,6 +794,7 @@
             unit.langKey = key;
             unit.langValue = spec.value;
         });
+        index.units.forEach(markLiteral);
         return {
             name: index.meta.name,
             kind: index.meta.kind,
