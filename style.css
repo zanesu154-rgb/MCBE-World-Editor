@@ -211,6 +211,29 @@ h1 { font-size: 2rem; font-weight: 600; margin: 0; letter-spacing: -0.03em; }
 }
 #row-editor-save { background: var(--accent); color: white; border: 0; }
 tr.row-open td { background: #f3e6dc; }
+#lang-window {
+    width: min(720px, 94vw);
+    max-height: 86vh;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 16px;
+    box-sizing: border-box;
+}
+#lang-window::backdrop { background: rgba(28, 25, 21, 0.35); }
+#lang-window h2 { margin: 0 0 8px; font-size: 1.2rem; }
+.lang-list { max-height: 52vh; overflow: auto; margin: 12px 0; }
+.lang-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; min-width: 0; }
+.lang-row code, .lang-row span { overflow-wrap: anywhere; }
+.lang-row textarea {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 3.2rem;
+    box-sizing: border-box;
+    background: white;
+    border: 1px solid var(--line);
+}
+.lang-import { font-family: "Avenir Next", "Segoe UI", sans-serif; }
 #hover { min-height: 1.4em; }
 .marker-box, .export-box { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 .marker-box input, .export-box input {
@@ -277,6 +300,15 @@ textarea {
 textarea:focus, textarea.edited { border-color: var(--line); background: white; }
 textarea.edited { border-color: var(--accent); }
 .row-error { color: var(--accent); font-family: "Avenir Next", "Segoe UI", sans-serif; font-size: 0.82rem; }
+#lang-open, #lang-apply, #lang-export, #lang-close {
+    font: inherit;
+    font-family: "Avenir Next", "Segoe UI", sans-serif;
+    border: 1px solid var(--line);
+    background: var(--card);
+    border-radius: 999px;
+    padding: 6px 12px;
+    cursor: pointer;
+}
 #save {
     font: inherit;
     font-family: "Avenir Next", "Segoe UI", sans-serif;
