@@ -62,6 +62,7 @@
             <section id="tools" class="tools">
                 <div id="filters" class="filters"></div>
                 <input id="q" type="search" placeholder="搜索文字、坐标或位置" autocomplete="off">
+                <button id="lang-open" type="button">翻译键</button>
                 <button id="save" type="button" hidden>下载改过的副本</button>
             </section>
             <section id="row-editor" class="row-editor" hidden>
@@ -89,6 +90,17 @@
         </aside>
         </div>
     </main>
+    <dialog id="lang-window">
+        <h2>翻译键</h2>
+        <p class="note">这里是可以做成翻译键的告示牌、成书正文、NPC 文字，以及 title / tellraw / say 里的句子。改译文后可以导出 .lang，或导入 .lang 一次写回世界文字。下载副本仍用侧栏按钮。</p>
+        <div id="lang-list" class="lang-list"></div>
+        <div class="row-editor-bar">
+            <button id="lang-apply" type="button">写回这些译文</button>
+            <button id="lang-export" type="button">导出 .lang</button>
+            <label class="lang-import">导入 .lang<input id="lang-file" type="file" accept=".lang,text/plain"></label>
+            <button id="lang-close" type="button">关闭</button>
+        </div>
+    </dialog>
     <script src="src/inflate.js"></script>
     <script src="src/nbt.js"></script>
     <script src="src/leveldb.js"></script>
