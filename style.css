@@ -221,17 +221,25 @@ tr.row-open td { background: #f3e6dc; }
 }
 #lang-window::backdrop { background: rgba(28, 25, 21, 0.35); }
 #lang-window h2 { margin: 0 0 8px; font-size: 1.2rem; }
-.lang-list { max-height: 52vh; overflow: auto; margin: 12px 0; }
-.lang-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; min-width: 0; }
-.lang-row code, .lang-row span { overflow-wrap: anywhere; }
-.lang-row textarea {
+.lang-editor {
+    display: block;
     width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    min-height: 3.2rem;
+    height: 52vh;
+    min-height: 16rem;
+    margin: 12px 0;
     box-sizing: border-box;
-    background: white;
+    font-family: ui-monospace, "Cascadia Code", "Source Code Pro", monospace;
+    font-size: 13px;
+    line-height: 1.45;
+    white-space: pre;
+    overflow: auto;
+    tab-size: 4;
+    resize: vertical;
+    background: #1c1915;
+    color: #f7f3ea;
     border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px;
 }
 .lang-import { font-family: "Avenir Next", "Segoe UI", sans-serif; }
 #hover { min-height: 1.4em; }

@@ -28,7 +28,7 @@
     const rowEditorError = document.getElementById('row-editor-error');
     const langOpen = document.getElementById('lang-open');
     const langWindow = document.getElementById('lang-window');
-    const langList = document.getElementById('lang-list');
+    const langEditor = document.getElementById('lang-editor');
     const langApply = document.getElementById('lang-apply');
     const langExport = document.getElementById('lang-export');
     const langFile = document.getElementById('lang-file');
@@ -998,31 +998,12 @@
     }
 
     function renderLang() {
-        langList.replaceChildren();
-        const rows = langRows();
-        if (!rows.length) {
-            langList.textContent = '没有可以做成翻译键的文字。tp 这类命令不在这里。';
-            return;
-        }
-        rows.forEach(function (unit) {
-            const row = document.createElement('label');
-            row.className = 'lang-row';
-            const code = document.createElement('code');
-            code.textContent = unit.langKey;
-            const where = document.createElement('span');
-            where.className = 'note';
-            where.textContent = [unit.categoryLabel, unit.face, unit.coordText].filter(Boolean).join(' · ');
-            const input = document.createElement('textarea');
-            input.value = unit.langValue == null ? '' : unit.langValue;
-            input.dataset.key = unit.langKey;
-            row.append(code, where, input);
-            langList.appendChild(row);
-        });
+        langEditor.value = MCBE.TextIndex.langFile(langRows());
     }
 
     function langValues() {
         const values = new Map();
-        langList.querySelectorAll('textarea').forEach(function (input) { values.set(input.dataset.key, input.value); });
+        MCBE.TextIndex.parseLang(langEditor.value).forEach(function (row) { values.set(row.key, row.value); });
         return values;
     }
 
@@ -1040,7 +1021,6 @@
         });
         refreshSave();
         renderRows();
-        renderLang();
         return { applied: applied, skipped: skipped };
     }
 
@@ -1061,21 +1041,16 @@
     });
     langExport.addEventListener('click', function () {
         if (!result) return;
-        const values = langValues();
-        langRows().forEach(function (unit) { if (values.has(unit.langKey)) unit.langValue = values.get(unit.langKey); });
         const base = (result.fileName || result.name || 'texts').replace(/\.[^.]+$/, '');
-        downloadBytes(new TextEncoder().encode(MCBE.TextIndex.langFile(result.units)), base + '.lang', 'text/plain');
-        setStatus('已导出 .lang。导入后才会写回世界文字。');
+        downloadBytes(new TextEncoder().encode(langEditor.value), base + '.lang', 'text/plain');
+        setStatus('已导出编辑器里的 .lang。写回这些译文才会改世界文字。');
     });
     langFile.addEventListener('change', async function () {
         const file = langFile.files && langFile.files[0];
         langFile.value = '';
         if (!file || !result) return;
-        const rows = MCBE.TextIndex.parseLang(await file.text());
-        const values = new Map();
-        rows.forEach(function (row) { values.set(row.key, row.value); });
-        const done = applyLangValues(values);
-        setStatus('导入 .lang：写回 ' + done.applied + ' 条，跳过 ' + done.skipped + ' 条。下载副本仍用侧栏按钮。');
+        langEditor.value = await file.text();
+        setStatus('已用文件替换编辑器里的 .lang。写回这些译文才会改世界文字。');
     });
     const editorResize = document.getElementById('editor-resize');
     editorResize.addEventListener('pointerdown', function (event) {
