@@ -484,6 +484,10 @@ test('markers stay local and png stays within the side limit', async function ()
     assert.equal(clipped.width, 2048);
     assert.equal(clipped.clipped, true);
     assert.equal(Export.capRect(Export.blockRect(0, 0, 10, 4)).width, 11);
+    const box = Export.blockRect(0, 0, 4, 4);
+    assert.equal(Export.containsBlock(box, 0, 4), true);
+    assert.equal(Export.containsBlock(box, 5, 0), false);
+    assert.equal(Export.containsBlock(box, null, 0), false);
     const table = Export.csv([{
         categoryLabel: '告示牌', face: '正面', where: '方块', dimensionLabel: '主世界',
         coord: { x: 1, y: 2, z: 3 }, text: '他说"你好"',

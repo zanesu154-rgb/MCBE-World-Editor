@@ -21,6 +21,11 @@
         return { minX: minX, maxX: maxX, minZ: minZ, maxZ: maxZ, width: maxX - minX + 1, height: maxZ - minZ + 1, clipped: false };
     }
 
+    function containsBlock(rect, x, z) {
+        if (!rect || x == null || z == null || Number.isNaN(Number(x)) || Number.isNaN(Number(z))) return false;
+        return x >= rect.minX && x <= rect.maxX && z >= rect.minZ && z <= rect.maxZ;
+    }
+
     function capRect(rect) {
         let maxX = rect.maxX;
         let maxZ = rect.maxZ;
@@ -182,5 +187,5 @@
         return cell ? cell.color : '#f7f3ea';
     }
 
-    return { MAX_SIDE: MAX_SIDE, blockRect: blockRect, capRect: capRect, corners: corners, viewportRect: viewportRect, csv: csv, png: png, pixels: pixels, worldColor: worldColor, structureColor: structureColor };
+    return { MAX_SIDE: MAX_SIDE, blockRect: blockRect, capRect: capRect, containsBlock: containsBlock, corners: corners, viewportRect: viewportRect, csv: csv, png: png, pixels: pixels, worldColor: worldColor, structureColor: structureColor };
 });

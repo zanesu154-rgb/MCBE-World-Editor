@@ -235,11 +235,18 @@ tr.row-open td { background: #f3e6dc; }
     overflow: auto;
     tab-size: 4;
     resize: vertical;
-    background: #1c1915;
-    color: #f7f3ea;
+    background: #fffdf8;
+    color: #1c1915;
+    caret-color: #1c1915;
     border: 1px solid var(--line);
     border-radius: 12px;
     padding: 12px;
+}
+#lang-window textarea.lang-editor,
+#lang-window textarea.lang-editor:focus {
+    background: #fffdf8;
+    color: #1c1915;
+    caret-color: #1c1915;
 }
 .lang-import { font-family: "Avenir Next", "Segoe UI", sans-serif; }
 #hover { min-height: 1.4em; }
@@ -256,10 +263,10 @@ tr.row-open td { background: #f3e6dc; }
 #marker-name, #marker-q { width: 12rem; }
 #marker-list { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
 #marker-list li { display: flex; gap: 6px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; font-family: "Avenir Next", "Segoe UI", sans-serif; }
-#png-selection:disabled { opacity: 0.45; cursor: default; }
+#png-selection:disabled, #clear-selection:disabled { opacity: 0.45; cursor: default; }
 #select-mode[aria-pressed="true"] { background: var(--ink); color: white; border-color: var(--ink); }
 #map.selecting { cursor: crosshair; }
-#marker-add, #png-view, #select-mode, #png-selection, #csv, #marker-list button {
+#marker-add, #png-view, #select-mode, #png-selection, #clear-selection, #csv, #marker-list button {
     font: inherit;
     font-family: "Avenir Next", "Segoe UI", sans-serif;
     border: 1px solid var(--line);
