@@ -206,7 +206,8 @@
     }
 
     let view3d = null;
-    let packColors = new Map();
+    let packIndex = null;
+    let packImages = new Map();
 
     function setFlatView() {
         mapViewport.classList.remove('mode-3d');
@@ -235,13 +236,7 @@
             });
             hideProgress();
         }
-        if (packColors.size && !volume.thinned) {
-            volume.blocks.forEach(function (block) {
-                const id = String(block.name || '').replace(/^minecraft:/, '');
-                const tint = packColors.get(id) || packColors.get(id + '_top') || packColors.get(id + '_side');
-                if (tint) block.color = tint;
-            });
-        }
+        const packView = !volume.thinned && packIndex ? await texturesFor(volume.blocks) : null;
         mapViewport.classList.add('mode-3d');
         view3dCanvas.hidden = false;
         mode2d.setAttribute('aria-pressed', 'false');
@@ -252,12 +247,13 @@
             setFlatView();
             return;
         }
-        view3d.show(volume.blocks);
+        view3d.show(volume.blocks, packView);
         const box = volume.bounds;
         const where = exportRect ? '框选' : (result.grid ? '结构' : '当前视口');
         let message = '三维' + where + '：X ' + box.minX + '–' + box.maxX + '，Y ' + box.minY + '–' + box.maxY + '，Z ' + box.minZ + '–' + box.maxZ + '。画出 ' + volume.blocks.length + ' 个非空气方块。';
-        if (volume.thinned) message += '范围太大，用简化实心网格，每 ' + volume.stepX + ' 格一块，相邻的块连在一起。';
-        else message += '小范围使用方块外形。没有自己的资源包时，表面用方块颜色，不是官方贴图。';
+        if (volume.thinned) message += '范围太大，用简化实心网格，每 ' + volume.stepX + ' 格一块，相邻的块连在一起。贴图不会铺到这块简化网格上。';
+        else if (packView) message += '小范围使用方块外形，贴图已打开（' + packView.used + ' 张）。没有对应贴图的面仍是方块颜色。';
+        else message += '小范围使用方块外形，表面是方块颜色。选择自己的资源包后可以贴上贴图。';
         if (volume.skipped) message += '超过上限，跳过了 ' + volume.skipped + ' 个方块。';
         message += '点画面锁定鼠标。WASD 移动，空格上升，Shift 下降，滚轮前进后退，Esc 放开鼠标。';
         setStatus(message);
@@ -1079,41 +1075,56 @@
         renderRows();
         showSelection();
     });
-    async function tintFromPack(files) {
-        const colors = new Map();
-        const names = [];
-        files.forEach(function (bytes, name) {
-            if (!/\.png$/i.test(name) || !/textures\/blocks?\//i.test(name)) return;
-            const base = name.split('/').pop().replace(/\.png$/i, '');
-            names.push([base, bytes]);
+    async function canvasFromPng(bytes) {
+        const blob = new Blob([bytes], { type: 'image/png' });
+        const image = await createImageBitmap(blob);
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        canvas.getContext('2d').drawImage(image, 0, 0);
+        return canvas;
+    }
+
+    async function texturesFor(blocks) {
+        if (!packIndex) return null;
+        const images = new Map();
+        const needed = new Set();
+        blocks.forEach(function (block) {
+            const faces = packIndex.faces(block.name);
+            if (!faces) return;
+            ['up', 'down', 'side'].forEach(function (face) {
+                if (faces[face]) needed.add(faces[face]);
+            });
         });
-        for (let i = 0; i < names.length; i++) {
+        const keys = Array.from(needed);
+        for (let i = 0; i < keys.length; i++) {
+            const key = keys[i];
+            if (packImages.has(key)) {
+                if (packImages.get(key)) images.set(key, packImages.get(key));
+                continue;
+            }
             try {
-                const blob = new Blob([names[i][1]], { type: 'image/png' });
-                const image = await createImageBitmap(blob);
-                const canvas = document.createElement('canvas');
-                canvas.width = image.width;
-                canvas.height = image.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(image, 0, 0);
-                const data = ctx.getImageData(0, 0, image.width, image.height).data;
-                let r = 0;
-                let g = 0;
-                let b = 0;
-                let n = 0;
-                for (let p = 0; p < data.length; p += 16) {
-                    if (data[p + 3] < 16) continue;
-                    r += data[p];
-                    g += data[p + 1];
-                    b += data[p + 2];
-                    n++;
-                }
-                if (!n) continue;
-                const hex = '#' + [r, g, b].map(function (v) { return Math.round(v / n).toString(16).padStart(2, '0'); }).join('');
-                colors.set(names[i][0], hex);
-            } catch (e) { /* 这张图读不了就跳过 */ }
+                const canvas = await canvasFromPng(packIndex.bytes(key));
+                packImages.set(key, canvas);
+                images.set(key, canvas);
+            } catch (e) {
+                packImages.set(key, null);
+            }
         }
-        return colors;
+        if (!images.size) return null;
+        return {
+            used: images.size,
+            faces: function (name) {
+                const faces = packIndex.faces(name);
+                if (!faces) return null;
+                const up = images.get(faces.up) ? faces.up : null;
+                const down = images.get(faces.down) ? faces.down : null;
+                const side = images.get(faces.side) ? faces.side : null;
+                if (!up && !down && !side) return null;
+                return { up: up || side || down, down: down || side || up, side: side || up || down };
+            },
+            image: function (key) { return images.get(key) || null; },
+        };
     }
 
     packFile.addEventListener('change', async function () {
@@ -1123,8 +1134,10 @@
         try {
             const bytes = new Uint8Array(await file.arrayBuffer());
             const files = await MCBE.Zip.unzip(bytes);
-            packColors = await tintFromPack(files);
-            setStatus('已从你自己的资源包读取 ' + packColors.size + ' 个方块的平均色。没有贴图的仍用原来的颜色。这个包不会被上传或写进仓库。');
+            packIndex = MCBE.PackTextures.index(files);
+            packImages = new Map();
+            setStatus('已读取你自己的资源包，里面有 ' + packIndex.imageCount + ' 张图片。小范围三维会贴上能对上的方块贴图，没有的面仍用方块颜色。大范围仍是实心网格。这个包不会被保存。');
+            if (mapViewport.classList.contains('mode-3d')) showSolidView();
         } catch (e) {
             setStatus(e.message || String(e));
         }
