@@ -15,8 +15,7 @@
 
     const T = NBT.T;
     const MAX_AXIS = 48;
-    const MAX_HEIGHT = 32;
-    const MAX_BLOCKS = 48000;
+    const MAX_BLOCKS = 300000;
 
     function capFootprint(minX, maxX, minZ, maxZ) {
         let clipped = false;
@@ -67,19 +66,20 @@
         const layers = listNumbers(NBT.child(structure, 'block_indices')) || [];
         const ground = layers[0] && layers[0].items ? layers[0].items : [];
         const footprint = capFootprint(0, sx - 1, 0, sz - 1);
-        let clipped = footprint.clipped || sy > MAX_HEIGHT;
-        const yTop = sy - 1;
-        const yMin = Math.max(0, yTop - (MAX_HEIGHT - 1));
-        let full = false;
+        let clipped = footprint.clipped;
+        let skipped = 0;
         if (ground.length) {
-            for (let x = footprint.minX; x <= footprint.maxX && !full; x++) {
-                for (let z = footprint.minZ; z <= footprint.maxZ && !full; z++) {
-                    for (let y = yTop; y >= yMin; y--) {
+            for (let x = footprint.minX; x <= footprint.maxX; x++) {
+                for (let z = footprint.minZ; z <= footprint.maxZ; z++) {
+                    for (let y = sy - 1; y >= 0; y--) {
                         const paletteIndex = ground[x * sy * sz + y * sz + z];
                         if (paletteIndex == null || paletteIndex < 0) continue;
                         const entry = palette[paletteIndex];
                         const name = entry ? (NBT.str(entry, 'name') || '') : '';
-                        full = pushBlock(blocks, seen, named(name, x, y, z), MAX_BLOCKS);
+                        const block = named(name, x, y, z);
+                        if (!block) continue;
+                        if (blocks.length >= MAX_BLOCKS) { skipped++; continue; }
+                        pushBlock(blocks, seen, block, MAX_BLOCKS);
                     }
                 }
             }
@@ -95,14 +95,16 @@
                 const y = pos ? pos.y : NBT.num(data.v, 'y');
                 const z = pos ? pos.z : NBT.num(data.v, 'z');
                 if (x == null || y == null || z == null) return;
-                if (x < footprint.minX || x > footprint.maxX || z < footprint.minZ || z > footprint.maxZ) return;
-                if (y < yMin || y > yTop) { clipped = true; return; }
+                if (x < footprint.minX || x > footprint.maxX || z < footprint.minZ || z > footprint.maxZ) { clipped = true; return; }
                 const id = NBT.str(data.v, 'id') || '';
                 const name = entityName(id);
-                if (pushBlock(blocks, seen, named(name, x, y, z), MAX_BLOCKS)) full = true;
+                const block = named(name, x, y, z);
+                if (!block) return;
+                if (blocks.length >= MAX_BLOCKS) { skipped++; return; }
+                pushBlock(blocks, seen, block, MAX_BLOCKS);
             });
         }
-        return { blocks: blocks, clipped: clipped || full, kind: 'structure', footprint: footprint };
+        return finishVolume(blocks, clipped, skipped, footprint, 'structure');
     }
 
     function indexOf(n, sy, sz) {
@@ -147,10 +149,7 @@
 
     function fromWorld(sections, bounds, dim) {
         const footprint = capFootprint(bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ);
-        const blocks = [];
-        const seen = new Set();
-        const tops = new Map();
-        const raw = [];
+        const columns = new Map();
         const minChunkX = Math.floor(footprint.minX / 16);
         const maxChunkX = Math.floor(footprint.maxX / 16);
         const minChunkZ = Math.floor(footprint.minZ / 16);
@@ -169,29 +168,59 @@
                         for (let lz = 0; lz < 16; lz++) {
                             const z = cz * 16 + lz;
                             if (z < footprint.minZ || z > footprint.maxZ) continue;
+                            const key = x + ',' + z;
+                            let column = columns.get(key);
+                            if (!column) { column = []; columns.set(key, column); }
                             for (let ly = 0; ly < 16; ly++) {
                                 const name = cellBlock(storage, lx, ly, lz);
                                 if (!name || Subchunk.isAir(name)) continue;
-                                const y = base + ly;
-                                raw.push({ x: x, y: y, z: z, name: name });
-                                const key = x + ',' + z;
-                                const prev = tops.get(key);
-                                if (prev == null || y > prev) tops.set(key, y);
+                                column.push({ x: x, y: base + ly, z: z, name: name });
                             }
                         }
                     }
                 });
             }
         }
-        let clipped = footprint.clipped;
-        let full = false;
-        raw.forEach(function (block) {
-            const top = tops.get(block.x + ',' + block.z);
-            if (top != null && block.y < top - (MAX_HEIGHT - 1)) { clipped = true; return; }
-            if (pushBlock(blocks, seen, named(block.name, block.x, block.y, block.z), MAX_BLOCKS)) full = true;
+        const blocks = [];
+        const seen = new Set();
+        let skipped = 0;
+        columns.forEach(function (column) {
+            column.sort(function (a, b) { return b.y - a.y; });
+            column.forEach(function (cell) {
+                if (blocks.length >= MAX_BLOCKS) { skipped++; return; }
+                pushBlock(blocks, seen, named(cell.name, cell.x, cell.y, cell.z), MAX_BLOCKS);
+            });
         });
-        return { blocks: blocks, clipped: clipped || full, kind: 'world', footprint: footprint };
+        return finishVolume(blocks, footprint.clipped, skipped, footprint, 'world');
     }
 
-    return { MAX_AXIS: MAX_AXIS, MAX_HEIGHT: MAX_HEIGHT, MAX_BLOCKS: MAX_BLOCKS, capFootprint: capFootprint, fromStructure: fromStructure, fromWorld: fromWorld };
+    function finishVolume(blocks, clipped, skipped, footprint, kind) {
+        let minY = 0;
+        let maxY = 0;
+        if (blocks.length) {
+            minY = blocks[0].y;
+            maxY = blocks[0].y;
+            blocks.forEach(function (block) {
+                if (block.y < minY) minY = block.y;
+                if (block.y > maxY) maxY = block.y;
+            });
+        }
+        return {
+            blocks: blocks,
+            clipped: clipped,
+            skipped: skipped,
+            kind: kind,
+            footprint: footprint,
+            bounds: {
+                minX: footprint.minX,
+                maxX: footprint.maxX,
+                minZ: footprint.minZ,
+                maxZ: footprint.maxZ,
+                minY: minY,
+                maxY: maxY,
+            },
+        };
+    }
+
+    return { MAX_AXIS: MAX_AXIS, MAX_BLOCKS: MAX_BLOCKS, capFootprint: capFootprint, fromStructure: fromStructure, fromWorld: fromWorld };
 });
