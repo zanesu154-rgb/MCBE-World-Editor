@@ -1,7 +1,7 @@
 /* A finite block list for the 3D view.
- * World columns come from the existing subchunk reader. The footprint is the
- * current viewport, cut down to a building-sized box. A structure uses its
- * own palette. Nothing here writes a world or walks every saved chunk.
+ * The footprint is the whole selection. When that is wider than the mesh
+ * budget, blocks are grouped into larger cubes that still tile the footprint,
+ * so neighboring samples share a face instead of leaving a gap.
  */
 (function (root, factory) {
     const deps = (typeof module === 'object' && module.exports)
@@ -20,39 +20,22 @@
     function sampleStep(minX, maxX, minZ, maxZ) {
         const width = Math.max(1, maxX - minX + 1);
         const depth = Math.max(1, maxZ - minZ + 1);
-        const stepX = Math.max(1, Math.ceil(width / MAX_AXIS));
-        const stepZ = Math.max(1, Math.ceil(depth / MAX_AXIS));
+        let step = Math.max(1, Math.ceil(Math.max(width, depth) / MAX_AXIS));
+        while (Math.ceil(width / step) * Math.ceil(depth / step) * 96 > MAX_BLOCKS) step++;
         return {
             minX: minX,
             maxX: maxX,
             minZ: minZ,
             maxZ: maxZ,
-            stepX: stepX,
-            stepZ: stepZ,
-            thinned: stepX > 1 || stepZ > 1,
+            stepX: step,
+            stepZ: step,
+            step: step,
+            thinned: step > 1,
         };
     }
 
-    function onSample(footprint, x, z) {
-        if (x < footprint.minX || x > footprint.maxX || z < footprint.minZ || z > footprint.maxZ) return false;
-        const xHit = ((x - footprint.minX) % footprint.stepX) === 0 || x === footprint.maxX;
-        const zHit = ((z - footprint.minZ) % footprint.stepZ) === 0 || z === footprint.maxZ;
-        return xHit && zHit;
-    }
-
-    function chunkHasSample(footprint, cx, cz) {
-        const x0 = Math.max(footprint.minX, cx * 16);
-        const x1 = Math.min(footprint.maxX, cx * 16 + 15);
-        const z0 = Math.max(footprint.minZ, cz * 16);
-        const z1 = Math.min(footprint.maxZ, cz * 16 + 15);
-        if (x0 > x1 || z0 > z1) return false;
-        for (let x = x0; x <= x1; x++) {
-            if ((x - footprint.minX) % footprint.stepX !== 0 && x !== footprint.maxX) continue;
-            for (let z = z0; z <= z1; z++) {
-                if ((z - footprint.minZ) % footprint.stepZ === 0 || z === footprint.maxZ) return true;
-            }
-        }
-        return false;
+    function inFootprint(footprint, x, z) {
+        return x >= footprint.minX && x <= footprint.maxX && z >= footprint.minZ && z <= footprint.maxZ;
     }
 
     function pushBlock(blocks, seen, block, limit) {
@@ -102,7 +85,7 @@
         if (ground.length) {
             for (let x = footprint.minX; x <= footprint.maxX; x++) {
                 for (let z = footprint.minZ; z <= footprint.maxZ; z++) {
-                    if (!onSample(footprint, x, z)) continue;
+                    if (!inFootprint(footprint, x, z)) continue;
                     for (let y = sy - 1; y >= 0; y--) {
                         const paletteIndex = ground[x * sy * sz + y * sz + z];
                         if (paletteIndex == null || paletteIndex < 0) continue;
@@ -127,7 +110,7 @@
                 const y = pos ? pos.y : NBT.num(data.v, 'y');
                 const z = pos ? pos.z : NBT.num(data.v, 'z');
                 if (x == null || y == null || z == null) return;
-                if (!onSample(footprint, x, z)) return;
+                if (!inFootprint(footprint, x, z)) return;
                 const id = NBT.str(data.v, 'id') || '';
                 const name = entityName(id);
                 const block = named(name, x, y, z);
@@ -180,50 +163,89 @@
     }
 
     function fromWorld(sections, bounds, dim) {
+        return collectWorld(sections, bounds, dim, null);
+    }
+
+    function fromWorldAsync(sections, bounds, dim, onProgress) {
+        return collectWorld(sections, bounds, dim, onProgress || function () {});
+    }
+
+    function collectWorld(sections, bounds, dim, onProgress) {
         const footprint = sampleStep(bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ);
-        const columns = new Map();
+        const step = footprint.step;
+        const cells = new Map();
+        const jobs = [];
         const minChunkX = Math.floor(footprint.minX / 16);
         const maxChunkX = Math.floor(footprint.maxX / 16);
         const minChunkZ = Math.floor(footprint.minZ / 16);
         const maxChunkZ = Math.floor(footprint.maxZ / 16);
         for (let cx = minChunkX; cx <= maxChunkX; cx++) {
-            for (let cz = minChunkZ; cz <= maxChunkZ; cz++) {
-                if (!chunkHasSample(footprint, cx, cz)) continue;
-                const group = sections && sections.get(dim + ':' + cx + ':' + cz);
-                if (!group || !group.parts) continue;
-                group.parts.forEach(function (bytes, index) {
-                    let storage;
-                    try { storage = Subchunk.decodeSubchunk(bytes); } catch (e) { return; }
-                    const base = index * 16;
-                    for (let lx = 0; lx < 16; lx++) {
-                        const x = cx * 16 + lx;
-                        for (let lz = 0; lz < 16; lz++) {
-                            const z = cz * 16 + lz;
-                            if (!onSample(footprint, x, z)) continue;
-                            const key = x + ',' + z;
-                            let column = columns.get(key);
-                            if (!column) { column = []; columns.set(key, column); }
-                            for (let ly = 0; ly < 16; ly++) {
-                                const name = cellBlock(storage, lx, ly, lz);
-                                if (!name || Subchunk.isAir(name)) continue;
-                                column.push({ x: x, y: base + ly, z: z, name: name });
-                            }
+            for (let cz = minChunkZ; cz <= maxChunkZ; cz++) jobs.push([cx, cz]);
+        }
+        let skipped = 0;
+        function take(x, y, z, name) {
+            if (!inFootprint(footprint, x, z) || !name || Subchunk.isAir(name)) return;
+            const ix = Math.floor((x - footprint.minX) / step);
+            const iz = Math.floor((z - footprint.minZ) / step);
+            const iy = Math.floor(y / step);
+            const key = ix + ',' + iy + ',' + iz;
+            const prev = cells.get(key);
+            if (!prev || y >= prev.y) cells.set(key, { ix: ix, iy: iy, iz: iz, y: y, name: name });
+        }
+        function readChunk(cx, cz) {
+            const group = sections && sections.get(dim + ':' + cx + ':' + cz);
+            if (!group || !group.parts) return;
+            group.parts.forEach(function (bytes, index) {
+                let storage;
+                try { storage = Subchunk.decodeSubchunk(bytes); } catch (e) { return; }
+                const base = index * 16;
+                for (let lx = 0; lx < 16; lx++) {
+                    const x = cx * 16 + lx;
+                    if (x < footprint.minX || x > footprint.maxX) continue;
+                    for (let lz = 0; lz < 16; lz++) {
+                        const z = cz * 16 + lz;
+                        if (!inFootprint(footprint, x, z)) continue;
+                        for (let ly = 0; ly < 16; ly++) {
+                            take(x, base + ly, z, cellBlock(storage, lx, ly, lz));
                         }
                     }
-                });
-            }
-        }
-        const blocks = [];
-        const seen = new Set();
-        let skipped = 0;
-        columns.forEach(function (column) {
-            column.sort(function (a, b) { return b.y - a.y; });
-            column.forEach(function (cell) {
-                if (blocks.length >= MAX_BLOCKS) { skipped++; return; }
-                pushBlock(blocks, seen, named(cell.name, cell.x, cell.y, cell.z), MAX_BLOCKS);
+                }
             });
+        }
+        function emit() {
+            const blocks = [];
+            const seen = new Set();
+            cells.forEach(function (cell) {
+                if (blocks.length >= MAX_BLOCKS) { skipped++; return; }
+                const block = named(
+                    cell.name,
+                    footprint.minX + cell.ix * step,
+                    cell.iy * step,
+                    footprint.minZ + cell.iz * step
+                );
+                if (!block) return;
+                block.size = step;
+                pushBlock(blocks, seen, block, MAX_BLOCKS);
+            });
+            const volume = finishVolume(blocks, false, skipped, footprint, 'world');
+            volume.step = step;
+            return volume;
+        }
+        if (!onProgress) {
+            jobs.forEach(function (job) { readChunk(job[0], job[1]); });
+            return emit();
+        }
+        return new Promise(function (resolve) {
+            let index = 0;
+            function next() {
+                const end = Math.min(jobs.length, index + 2);
+                for (; index < end; index++) readChunk(jobs[index][0], jobs[index][1]);
+                onProgress(index, jobs.length);
+                if (index < jobs.length) setTimeout(next, 0);
+                else resolve(emit());
+            }
+            next();
         });
-        return finishVolume(blocks, false, skipped, footprint, 'world');
     }
 
     function finishVolume(blocks, clipped, skipped, footprint, kind) {
@@ -257,5 +279,12 @@
         };
     }
 
-    return { MAX_AXIS: MAX_AXIS, MAX_BLOCKS: MAX_BLOCKS, sampleStep: sampleStep, fromStructure: fromStructure, fromWorld: fromWorld };
+    return {
+        MAX_AXIS: MAX_AXIS,
+        MAX_BLOCKS: MAX_BLOCKS,
+        sampleStep: sampleStep,
+        fromStructure: fromStructure,
+        fromWorld: fromWorld,
+        fromWorldAsync: fromWorldAsync,
+    };
 });

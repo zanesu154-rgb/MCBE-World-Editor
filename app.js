@@ -214,7 +214,7 @@
         mode3d.setAttribute('aria-pressed', 'false');
     }
 
-    function showSolidView() {
+    async function showSolidView() {
         if (!result) return;
         let volume;
         if (result.grid) {
@@ -223,7 +223,15 @@
         } else {
             const bounds = exportRect || currentViewRect();
             if (!bounds) return;
-            volume = MCBE.Volume.fromWorld(result.sections || new Map(), bounds, result.dim);
+            showProgress({ stage: '三维', done: 0, total: 1 });
+            progressLabel.textContent = '正在生成三维网格…';
+            volume = await MCBE.Volume.fromWorldAsync(result.sections || new Map(), bounds, result.dim, function (done, total) {
+                progressWrap.hidden = false;
+                loadProgress.max = total || 1;
+                loadProgress.value = done || 0;
+                progressLabel.textContent = '正在生成三维网格：' + done + ' / ' + total + ' 个区块';
+            });
+            hideProgress();
         }
         mapViewport.classList.add('mode-3d');
         view3dCanvas.hidden = false;
@@ -239,7 +247,7 @@
         const box = volume.bounds;
         const where = exportRect ? '框选' : (result.grid ? '结构' : '当前视口');
         let message = '三维' + where + '：X ' + box.minX + '–' + box.maxX + '，Y ' + box.minY + '–' + box.maxY + '，Z ' + box.minZ + '–' + box.maxZ + '。画出 ' + volume.blocks.length + ' 个非空气方块。';
-        if (volume.thinned) message += '范围太大，没有逐格全画，每隔 ' + volume.stepX + ' 格（X）和 ' + volume.stepZ + ' 格（Z）取一列，整块范围都在。';
+        if (volume.thinned) message += '范围太大，细节降为每 ' + volume.stepX + ' 格一块，相邻的块连在一起，整块范围都在。';
         if (volume.skipped) message += '超过上限，跳过了 ' + volume.skipped + ' 个方块。';
         message += '点画面锁定鼠标。WASD 移动，空格上升，Shift 下降，滚轮前进后退，Esc 放开鼠标。';
         setStatus(message);
