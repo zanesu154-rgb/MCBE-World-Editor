@@ -104,6 +104,7 @@ h1 { font-size: 2rem; font-weight: 600; margin: 0; letter-spacing: -0.03em; }
 .mode-switch button:first-child { border-radius: 999px 0 0 999px; }
 .mode-switch button:last-child { border-radius: 0 999px 999px 0; margin-left: -1px; }
 .mode-switch button[aria-pressed="true"] { background: var(--ink); color: white; border-color: var(--ink); }
+.pack-load { font-family: "Avenir Next", "Segoe UI", sans-serif; font-size: 0.85rem; color: var(--muted); }
 .view3d {
     position: absolute;
     inset: 0;

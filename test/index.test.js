@@ -692,6 +692,16 @@ test('3D volume stays inside the current view or one structure', function () {
     const joined = View3D.mesh(row);
     assert.ok(joined.triangles > 0);
     assert.ok(joined.triangles < 24);
+    const Shape = require('../src/block-shape');
+    assert.equal(Shape.shapeOf('minecraft:oak_stairs'), 'stairs');
+    assert.equal(Shape.shapeOf('minecraft:tallgrass'), 'cross');
+    assert.equal(Shape.shapeOf('minecraft:fence'), 'fence');
+    assert.equal(Shape.shapeOf('minecraft:grass'), 'cube');
+    const slab = View3D.mesh([{ x: 2, y: 5, z: 3, size: 1, name: 'minecraft:stone_slab', color: '#888888' }]);
+    let slabMax = -Infinity;
+    for (let i = 1; i < slab.positions.length; i += 3) slabMax = Math.max(slabMax, slab.positions[i]);
+    assert.ok(slabMax <= 5.5 + 0.001);
+    assert.ok(slab.triangles > 0);
     const mesh = View3D.mesh(structure.blocks);
     assert.ok(mesh.triangles > 0);
     assert.equal(mesh.triangles < structure.blocks.length * 12, true);
