@@ -332,6 +332,7 @@
     function finishLoad() {
         hideProgress();
         if (readController) readController = null;
+        if (mapViewport.classList.contains('mode-3d')) return;
         setStatus('可以改文字。下载前会把写回的数据再读一遍，对不上就不给文件。');
     }
 
