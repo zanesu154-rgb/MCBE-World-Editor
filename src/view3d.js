@@ -56,26 +56,36 @@
         const program = programOf(gl);
         const posBuf = gl.createBuffer();
         const colorBuf = gl.createBuffer();
-        const state = { yaw: 0.7, pitch: 0.55, distance: 24, target: [0, 0, 0], triangles: 0, mesh: null };
-        let drag = null;
-        canvas.addEventListener('pointerdown', function (event) {
-            if (event.button !== 0) return;
-            drag = { x: event.clientX, y: event.clientY };
-            canvas.setPointerCapture(event.pointerId);
+        const state = { yaw: 0, pitch: -0.35, eye: [0, 8, 16], speed: 0.6, triangles: 0, mesh: null };
+        const held = {};
+        let running = false;
+        canvas.addEventListener('click', function () {
+            if (!running) return;
+            if (document.pointerLockElement !== canvas) canvas.requestPointerLock();
         });
-        canvas.addEventListener('pointermove', function (event) {
-            if (!drag) return;
-            state.yaw += (event.clientX - drag.x) * 0.01;
-            state.pitch = Math.max(-1.2, Math.min(1.2, state.pitch + (event.clientY - drag.y) * 0.01));
-            drag.x = event.clientX;
-            drag.y = event.clientY;
-            draw();
+        document.addEventListener('mousemove', function (event) {
+            if (!running || document.pointerLockElement !== canvas) return;
+            state.yaw += event.movementX * 0.002;
+            state.pitch = Math.max(-1.45, Math.min(1.45, state.pitch - event.movementY * 0.002));
         });
-        canvas.addEventListener('pointerup', function () { drag = null; });
-        canvas.addEventListener('wheel', function (event) {
+        window.addEventListener('keydown', function (event) {
+            if (!running || typing(event.target)) return;
+            if (!moveCode(event.code)) return;
+            held[event.code] = true;
             event.preventDefault();
-            state.distance = Math.max(4, Math.min(180, state.distance * (event.deltaY < 0 ? 0.9 : 1.1)));
-            draw();
+        });
+        window.addEventListener('keyup', function (event) {
+            if (moveCode(event.code)) held[event.code] = false;
+        });
+        canvas.addEventListener('wheel', function (event) {
+            if (!running) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const look = facing(state.yaw, state.pitch);
+            const step = state.speed * (event.deltaY < 0 ? 6 : -6);
+            state.eye[0] += look[0] * step;
+            state.eye[1] += look[1] * step;
+            state.eye[2] += look[2] * step;
         }, { passive: false });
 
         function draw() {
@@ -103,22 +113,70 @@
             gl.drawArrays(gl.TRIANGLES, 0, state.mesh.triangles * 3);
         }
 
+        function tick() {
+            if (!running) return;
+            stepEye(state, held);
+            draw();
+            requestAnimationFrame(tick);
+        }
+
         return {
             show: function (blocks) {
                 state.mesh = mesh(blocks);
                 state.triangles = state.mesh.triangles;
                 const box = bounds(blocks);
-                state.target = [
-                    (box.minX + box.maxX) / 2,
-                    (box.minY + box.maxY) / 2,
-                    (box.minZ + box.maxZ) / 2,
-                ];
-                state.distance = Math.max(8, Math.max(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ) * 1.8);
+                const span = Math.max(box.maxX - box.minX, box.maxZ - box.minZ, 8);
+                state.speed = Math.max(0.35, span / 90);
+                state.eye = [(box.minX + box.maxX) / 2, box.maxY + 6, box.maxZ + span * 0.35];
+                state.yaw = 0;
+                state.pitch = -0.4;
+                const already = running;
+                running = true;
                 draw();
+                if (!already) requestAnimationFrame(tick);
                 return state.triangles;
+            },
+            stop: function () {
+                running = false;
+                if (document.pointerLockElement === canvas) document.exitPointerLock();
             },
             resize: draw,
         };
+    }
+
+    function moveCode(code) {
+        return code === 'KeyW' || code === 'KeyA' || code === 'KeyS' || code === 'KeyD' || code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight';
+    }
+
+    function typing(target) {
+        if (!target || !target.tagName) return false;
+        const tag = target.tagName;
+        return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    }
+
+    function facing(yaw, pitch) {
+        const cp = Math.cos(pitch);
+        return [Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
+    }
+
+    function stepEye(state, held) {
+        const look = facing(state.yaw, state.pitch);
+        const right = [Math.cos(state.yaw), 0, Math.sin(state.yaw)];
+        const speed = state.speed;
+        let mx = 0;
+        let my = 0;
+        let mz = 0;
+        if (held.KeyW) { mx += look[0]; my += look[1]; mz += look[2]; }
+        if (held.KeyS) { mx -= look[0]; my -= look[1]; mz -= look[2]; }
+        if (held.KeyD) { mx += right[0]; mz += right[2]; }
+        if (held.KeyA) { mx -= right[0]; mz -= right[2]; }
+        if (held.Space) my += 1;
+        if (held.ShiftLeft || held.ShiftRight) my -= 1;
+        const len = Math.hypot(mx, my, mz);
+        if (!len) return;
+        state.eye[0] += mx / len * speed;
+        state.eye[1] += my / len * speed;
+        state.eye[2] += mz / len * speed;
     }
 
     function bounds(blocks) {
@@ -156,16 +214,10 @@
     }
 
     function mvp(state, aspect) {
-        const cp = Math.cos(state.pitch);
-        const sp = Math.sin(state.pitch);
-        const cy = Math.cos(state.yaw);
-        const sy = Math.sin(state.yaw);
-        const eye = [
-            state.target[0] + state.distance * cp * sy,
-            state.target[1] + state.distance * sp,
-            state.target[2] + state.distance * cp * cy,
-        ];
-        return multiply(perspective(0.9, aspect, 0.1, 500), lookAt(eye, state.target, [0, 1, 0]));
+        const look = facing(state.yaw, state.pitch);
+        const eye = state.eye;
+        const target = [eye[0] + look[0], eye[1] + look[1], eye[2] + look[2]];
+        return multiply(perspective(1.05, aspect, 0.05, 4000), lookAt(eye, target, [0, 1, 0]));
     }
 
     function perspective(fovy, aspect, near, far) {

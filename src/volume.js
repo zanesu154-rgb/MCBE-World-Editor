@@ -17,11 +17,42 @@
     const MAX_AXIS = 48;
     const MAX_BLOCKS = 300000;
 
-    function capFootprint(minX, maxX, minZ, maxZ) {
-        let clipped = false;
-        if (maxX - minX + 1 > MAX_AXIS) { maxX = minX + MAX_AXIS - 1; clipped = true; }
-        if (maxZ - minZ + 1 > MAX_AXIS) { maxZ = minZ + MAX_AXIS - 1; clipped = true; }
-        return { minX: minX, maxX: maxX, minZ: minZ, maxZ: maxZ, clipped: clipped };
+    function sampleStep(minX, maxX, minZ, maxZ) {
+        const width = Math.max(1, maxX - minX + 1);
+        const depth = Math.max(1, maxZ - minZ + 1);
+        const stepX = Math.max(1, Math.ceil(width / MAX_AXIS));
+        const stepZ = Math.max(1, Math.ceil(depth / MAX_AXIS));
+        return {
+            minX: minX,
+            maxX: maxX,
+            minZ: minZ,
+            maxZ: maxZ,
+            stepX: stepX,
+            stepZ: stepZ,
+            thinned: stepX > 1 || stepZ > 1,
+        };
+    }
+
+    function onSample(footprint, x, z) {
+        if (x < footprint.minX || x > footprint.maxX || z < footprint.minZ || z > footprint.maxZ) return false;
+        const xHit = ((x - footprint.minX) % footprint.stepX) === 0 || x === footprint.maxX;
+        const zHit = ((z - footprint.minZ) % footprint.stepZ) === 0 || z === footprint.maxZ;
+        return xHit && zHit;
+    }
+
+    function chunkHasSample(footprint, cx, cz) {
+        const x0 = Math.max(footprint.minX, cx * 16);
+        const x1 = Math.min(footprint.maxX, cx * 16 + 15);
+        const z0 = Math.max(footprint.minZ, cz * 16);
+        const z1 = Math.min(footprint.maxZ, cz * 16 + 15);
+        if (x0 > x1 || z0 > z1) return false;
+        for (let x = x0; x <= x1; x++) {
+            if ((x - footprint.minX) % footprint.stepX !== 0 && x !== footprint.maxX) continue;
+            for (let z = z0; z <= z1; z++) {
+                if ((z - footprint.minZ) % footprint.stepZ === 0 || z === footprint.maxZ) return true;
+            }
+        }
+        return false;
     }
 
     function pushBlock(blocks, seen, block, limit) {
@@ -65,12 +96,13 @@
         const palette = paletteList && paletteList.t === T.LIST ? paletteList.v.items : [];
         const layers = listNumbers(NBT.child(structure, 'block_indices')) || [];
         const ground = layers[0] && layers[0].items ? layers[0].items : [];
-        const footprint = capFootprint(0, sx - 1, 0, sz - 1);
-        let clipped = footprint.clipped;
+        const footprint = sampleStep(0, sx - 1, 0, sz - 1);
+        let clipped = false;
         let skipped = 0;
         if (ground.length) {
             for (let x = footprint.minX; x <= footprint.maxX; x++) {
                 for (let z = footprint.minZ; z <= footprint.maxZ; z++) {
+                    if (!onSample(footprint, x, z)) continue;
                     for (let y = sy - 1; y >= 0; y--) {
                         const paletteIndex = ground[x * sy * sz + y * sz + z];
                         if (paletteIndex == null || paletteIndex < 0) continue;
@@ -95,7 +127,7 @@
                 const y = pos ? pos.y : NBT.num(data.v, 'y');
                 const z = pos ? pos.z : NBT.num(data.v, 'z');
                 if (x == null || y == null || z == null) return;
-                if (x < footprint.minX || x > footprint.maxX || z < footprint.minZ || z > footprint.maxZ) { clipped = true; return; }
+                if (!onSample(footprint, x, z)) return;
                 const id = NBT.str(data.v, 'id') || '';
                 const name = entityName(id);
                 const block = named(name, x, y, z);
@@ -148,7 +180,7 @@
     }
 
     function fromWorld(sections, bounds, dim) {
-        const footprint = capFootprint(bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ);
+        const footprint = sampleStep(bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ);
         const columns = new Map();
         const minChunkX = Math.floor(footprint.minX / 16);
         const maxChunkX = Math.floor(footprint.maxX / 16);
@@ -156,6 +188,7 @@
         const maxChunkZ = Math.floor(footprint.maxZ / 16);
         for (let cx = minChunkX; cx <= maxChunkX; cx++) {
             for (let cz = minChunkZ; cz <= maxChunkZ; cz++) {
+                if (!chunkHasSample(footprint, cx, cz)) continue;
                 const group = sections && sections.get(dim + ':' + cx + ':' + cz);
                 if (!group || !group.parts) continue;
                 group.parts.forEach(function (bytes, index) {
@@ -164,10 +197,9 @@
                     const base = index * 16;
                     for (let lx = 0; lx < 16; lx++) {
                         const x = cx * 16 + lx;
-                        if (x < footprint.minX || x > footprint.maxX) continue;
                         for (let lz = 0; lz < 16; lz++) {
                             const z = cz * 16 + lz;
-                            if (z < footprint.minZ || z > footprint.maxZ) continue;
+                            if (!onSample(footprint, x, z)) continue;
                             const key = x + ',' + z;
                             let column = columns.get(key);
                             if (!column) { column = []; columns.set(key, column); }
@@ -191,7 +223,7 @@
                 pushBlock(blocks, seen, named(cell.name, cell.x, cell.y, cell.z), MAX_BLOCKS);
             });
         });
-        return finishVolume(blocks, footprint.clipped, skipped, footprint, 'world');
+        return finishVolume(blocks, false, skipped, footprint, 'world');
     }
 
     function finishVolume(blocks, clipped, skipped, footprint, kind) {
@@ -209,6 +241,9 @@
             blocks: blocks,
             clipped: clipped,
             skipped: skipped,
+            thinned: !!footprint.thinned,
+            stepX: footprint.stepX || 1,
+            stepZ: footprint.stepZ || 1,
             kind: kind,
             footprint: footprint,
             bounds: {
@@ -222,5 +257,5 @@
         };
     }
 
-    return { MAX_AXIS: MAX_AXIS, MAX_BLOCKS: MAX_BLOCKS, capFootprint: capFootprint, fromStructure: fromStructure, fromWorld: fromWorld };
+    return { MAX_AXIS: MAX_AXIS, MAX_BLOCKS: MAX_BLOCKS, sampleStep: sampleStep, fromStructure: fromStructure, fromWorld: fromWorld };
 });
