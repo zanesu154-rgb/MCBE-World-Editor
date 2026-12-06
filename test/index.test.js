@@ -637,3 +637,30 @@ test('reads a zlib compressed table block', async function () {
     const db = await LevelDB.openDb(files, function () { return true; });
     assert.equal(Buffer.from(db.entries()[0].value).toString(), 'zlib-ok');
 });
+
+test('3D volume stays inside the current view or one structure', function () {
+    const Volume = require('../src/volume');
+    const View3D = require('../src/view3d');
+    const NBT = require('../src/nbt');
+    const wide = Volume.capFootprint(0, 100, 0, 80);
+    assert.equal(wide.maxX - wide.minX + 1, Volume.MAX_AXIS);
+    assert.equal(wide.clipped, true);
+    const structure = Volume.fromStructure(NBT.readAll(build.sampleStructure()));
+    assert.equal(structure.blocks.length, 3);
+    assert.ok(structure.blocks.some(function (block) { return block.x === 0 && block.name === 'minecraft:oak_sign'; }));
+    assert.ok(structure.blocks.length <= Volume.MAX_BLOCKS);
+    const bytes = Buffer.alloc(1 + 4096);
+    bytes[0] = 1;
+    bytes[1] = 1;
+    const sections = new Map();
+    sections.set('0:0:0', { parts: new Map([[0, bytes]]) });
+    const world = Volume.fromWorld(sections, { minX: 0, maxX: 2, minZ: 0, maxZ: 2 }, 0);
+    assert.equal(world.blocks.length, 1);
+    assert.equal(world.blocks[0].name, 'minecraft:stone');
+    assert.equal(world.blocks[0].y, 0);
+    const far = Volume.fromWorld(sections, { minX: 20, maxX: 22, minZ: 0, maxZ: 2 }, 0);
+    assert.equal(far.blocks.length, 0);
+    const mesh = View3D.mesh(structure.blocks);
+    assert.ok(mesh.triangles > 0);
+    assert.equal(mesh.triangles < structure.blocks.length * 12, true);
+});

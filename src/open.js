@@ -126,6 +126,7 @@
             indexed.chunks = [];
             indexed.markers = [];
             indexed.grid = Overview.expandGrid(Overview.structureGrid(tags), indexed.units);
+            indexed.structureTags = tags;
             indexed.edit = function (id, text) { return TextIndex.edit(indexed.units, id, text); };
             indexed.build = function () { return Save.build(indexed); };
             return indexed;

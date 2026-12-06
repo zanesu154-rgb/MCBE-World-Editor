@@ -92,6 +92,28 @@ h1 { font-size: 2rem; font-weight: 600; margin: 0; letter-spacing: -0.03em; }
     height: 100%;
     pointer-events: none;
 }
+.mode-switch { display: flex; gap: 0; }
+.mode-switch button {
+    font: inherit;
+    font-family: "Avenir Next", "Segoe UI", sans-serif;
+    border: 1px solid var(--line);
+    background: var(--card);
+    padding: 6px 12px;
+    cursor: pointer;
+}
+.mode-switch button:first-child { border-radius: 999px 0 0 999px; }
+.mode-switch button:last-child { border-radius: 0 999px 999px 0; margin-left: -1px; }
+.mode-switch button[aria-pressed="true"] { background: var(--ink); color: white; border-color: var(--ink); }
+.view3d {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+.view3d[hidden] { display: none; }
+.map-viewport.mode-3d #map,
+.map-viewport.mode-3d #map-grid { visibility: hidden; }
 #map {
     background: #ebe4d8;
     image-rendering: pixelated;
