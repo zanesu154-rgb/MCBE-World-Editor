@@ -218,8 +218,9 @@
         let volume;
         if (result.grid) {
             volume = MCBE.Volume.fromStructure(result.structureTags || []);
+            if (exportRect) volume = clipVolumeToRect(volume, exportRect);
         } else {
-            const bounds = currentViewRect();
+            const bounds = exportRect || currentViewRect();
             if (!bounds) return;
             volume = MCBE.Volume.fromWorld(result.sections || new Map(), bounds, result.dim);
         }
@@ -233,9 +234,36 @@
             setFlatView();
             return;
         }
-        const triangles = view3d.show(volume.blocks);
-        const clipped = volume.clipped ? '范围超过 ' + MCBE.Volume.MAX_AXIS + '×' + MCBE.Volume.MAX_HEIGHT + '，多出来的部分没有画。' : '';
-        setStatus('三维：' + volume.blocks.length + ' 个方块，' + triangles + ' 个三角。' + clipped + '拖动旋转，滚轮拉近。文字清单仍在右侧，切回二维看钉点。');
+        view3d.show(volume.blocks);
+        const box = volume.bounds;
+        const where = exportRect ? '框选' : (result.grid ? '结构' : '当前视口');
+        let message = '三维' + where + '：X ' + box.minX + '–' + box.maxX + '，Y ' + box.minY + '–' + box.maxY + '，Z ' + box.minZ + '–' + box.maxZ + '。画出 ' + volume.blocks.length + ' 个非空气方块。';
+        if (volume.clipped) message += '范围超过 ' + MCBE.Volume.MAX_AXIS + ' 格，外面的方块没有画。';
+        if (volume.skipped) message += '超过上限，跳过了 ' + volume.skipped + ' 个方块。';
+        message += '拖动旋转，滚轮拉近。';
+        setStatus(message);
+    }
+
+    function clipVolumeToRect(volume, rect) {
+        const blocks = volume.blocks.filter(function (block) {
+            return block.x >= rect.minX && block.x <= rect.maxX && block.z >= rect.minZ && block.z <= rect.maxZ;
+        });
+        const footprint = MCBE.Volume.capFootprint(rect.minX, rect.maxX, rect.minZ, rect.maxZ);
+        const kept = blocks.filter(function (block) {
+            return block.x >= footprint.minX && block.x <= footprint.maxX && block.z >= footprint.minZ && block.z <= footprint.maxZ;
+        });
+        let minY = 0;
+        let maxY = 0;
+        kept.forEach(function (block, index) {
+            if (!index || block.y < minY) minY = block.y;
+            if (!index || block.y > maxY) maxY = block.y;
+        });
+        return {
+            blocks: kept,
+            clipped: footprint.clipped,
+            skipped: volume.skipped,
+            bounds: { minX: footprint.minX, maxX: footprint.maxX, minZ: footprint.minZ, maxZ: footprint.maxZ, minY: minY, maxY: maxY },
+        };
     }
 
     function show(indexed) {
