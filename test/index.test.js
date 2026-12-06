@@ -697,8 +697,43 @@ test('3D volume stays inside the current view or one structure', function () {
     assert.equal(Shape.shapeOf('minecraft:tallgrass'), 'cross');
     assert.equal(Shape.shapeOf('minecraft:fence'), 'fence');
     assert.equal(Shape.shapeOf('minecraft:grass'), 'cube');
-    assert.ok(View3D.flyBlocksPerSecond <= 4);
-    assert.ok(View3D.wheelBlocks <= 1);
+    assert.ok(Math.abs(View3D.flyBlocksPerSecond - 7) < 0.001);
+    assert.ok(Math.abs(View3D.wheelBlocks - 1.2) < 0.001);
+    const Pack = require('../src/pack-textures');
+    const packFiles = new Map();
+    packFiles.set('blocks.json', Buffer.from(JSON.stringify({
+        grass: { textures: { up: 'demo_top', down: 'demo_top', side: 'demo_side' } },
+        stone: { textures: 'stone' },
+    })));
+    packFiles.set('textures/terrain_texture.json', Buffer.from(JSON.stringify({
+        texture_data: {
+            demo_top: { textures: 'textures/blocks/demo_top' },
+            demo_side: { textures: 'textures/blocks/demo_side' },
+            stone: { textures: 'textures/blocks/stone' },
+        },
+    })));
+    packFiles.set('textures/blocks/demo_top.png', Buffer.from([1]));
+    packFiles.set('textures/blocks/demo_side.png', Buffer.from([2]));
+    packFiles.set('textures/blocks/stone.png', Buffer.from([3]));
+    packFiles.set('textures/blocks/planks.png', Buffer.from([4]));
+    const pack = Pack.index(packFiles);
+    const grass = pack.faces('minecraft:grass');
+    assert.equal(grass.up, 'textures/blocks/demo_top.png');
+    assert.equal(grass.side, 'textures/blocks/demo_side.png');
+    assert.ok(pack.bytes(grass.up));
+    assert.equal(pack.faces('stone').side, 'textures/blocks/stone.png');
+    assert.equal(pack.faces('minecraft:planks').up, 'textures/blocks/planks.png');
+    assert.equal(pack.faces('missing'), null);
+    const textured = View3D.mesh([
+        { x: 0, y: 0, z: 0, size: 1, name: 'minecraft:stone', color: '#888888' },
+        { x: 1, y: 0, z: 0, size: 1, name: 'minecraft:stone', color: '#888888' },
+    ], function () { return { up: 'top.png', down: 'top.png', side: 'side.png' }; });
+    const top = textured.parts.find(function (part) { return part.key === 'top.png'; });
+    assert.ok(top && top.uvs && top.uvs.some(function (value) { return value >= 1.9; }));
+    const flower = View3D.mesh([
+        { x: 3, y: 1, z: 3, size: 1, name: 'minecraft:tallgrass', color: '#44aa44' },
+    ], function () { return null; });
+    assert.ok(flower.parts.some(function (part) { return part.key === null && part.positions.length > 0; }));
     const walked = View3D.flyDelta(0, 0, { KeyW: true }, 1);
     assert.ok(Math.abs(Math.hypot(walked[0], walked[1], walked[2]) - View3D.flyBlocksPerSecond) < 0.001);
     const rose = View3D.flyDelta(0, 0, { Space: true }, 1);
