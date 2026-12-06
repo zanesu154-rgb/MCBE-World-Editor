@@ -2,10 +2,11 @@
  * Cubes are flat colors. There is no resource-pack model and no world-sized mesh.
  */
 (function (root, factory) {
-    const api = factory();
+    const Shape = (typeof module === 'object' && module.exports) ? require('./block-shape') : root.MCBE.BlockShape;
+    const api = factory(Shape);
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.MCBE.View3D = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (Shape) {
     'use strict';
 
     const FACES = [
@@ -18,6 +19,73 @@
     ];
 
     function mesh(blocks) {
+        if (!blocks || !blocks.length) return { positions: [], colors: [], triangles: 0 };
+        const step = blocks[0].size || 1;
+        if (step === 1 && Shape) {
+            const cubes = [];
+            const shaped = [];
+            blocks.forEach(function (block) {
+                const shape = Shape.shapeOf(block.name);
+                if (shape === 'skip') return;
+                if (shape === 'cube') cubes.push(block);
+                else shaped.push(block);
+            });
+            const built = cubes.length ? greedy(cubes) : { positions: [], colors: [], triangles: 0 };
+            shaped.forEach(function (block) { addShape(built, block, Shape.shapeOf(block.name)); });
+            if (built.triangles || shaped.length) return built;
+        }
+        return greedy(blocks);
+    }
+
+    function addShape(built, block, shape) {
+        if (shape === 'cross') {
+            addCross(built.positions, built.colors, block);
+            built.triangles = built.positions.length / 9;
+            return;
+        }
+        Shape.boxes(shape).forEach(function (box) {
+            addBox(built.positions, built.colors, block.x, block.y, block.z, box[0], box[1], block.color);
+        });
+        built.triangles = built.positions.length / 9;
+    }
+
+    function addCross(positions, colors, block) {
+        const rgb = hexRgb(block.color);
+        [[0, 0, 0.5, 1, 1, 0.5], [0.5, 0, 0, 0.5, 1, 1]].forEach(function (quad, index) {
+            const shade = index ? 0.85 : 1;
+            const corners = [
+                [block.x + quad[0], block.y + quad[1], block.z + quad[2]],
+                [block.x + quad[3], block.y + quad[1], block.z + (index ? quad[2] : quad[5])],
+                [block.x + quad[3], block.y + quad[4], block.z + quad[5]],
+                [block.x + quad[0], block.y + quad[4], block.z + (index ? quad[5] : quad[2])],
+            ];
+            [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2].forEach(function (corner) {
+                positions.push(corners[corner][0], corners[corner][1], corners[corner][2]);
+                colors.push(rgb[0] * shade, rgb[1] * shade, rgb[2] * shade);
+            });
+        });
+    }
+
+    function addBox(positions, colors, x, y, z, from, to, hex) {
+        const rgb = hexRgb(hex);
+        const faces = [
+            { shade: 1, corners: [[from[0], to[1], from[2]], [to[0], to[1], from[2]], [to[0], to[1], to[2]], [from[0], to[1], to[2]]] },
+            { shade: 0.55, corners: [[from[0], from[1], to[2]], [to[0], from[1], to[2]], [to[0], from[1], from[2]], [from[0], from[1], from[2]]] },
+            { shade: 0.82, corners: [[to[0], from[1], from[2]], [to[0], from[1], to[2]], [to[0], to[1], to[2]], [to[0], to[1], from[2]]] },
+            { shade: 0.7, corners: [[from[0], from[1], to[2]], [from[0], from[1], from[2]], [from[0], to[1], from[2]], [from[0], to[1], to[2]]] },
+            { shade: 0.9, corners: [[to[0], from[1], to[2]], [from[0], from[1], to[2]], [from[0], to[1], to[2]], [to[0], to[1], to[2]]] },
+            { shade: 0.64, corners: [[from[0], from[1], from[2]], [to[0], from[1], from[2]], [to[0], to[1], from[2]], [from[0], to[1], from[2]]] },
+        ];
+        faces.forEach(function (face) {
+            [0, 1, 2, 0, 2, 3].forEach(function (index) {
+                const corner = face.corners[index];
+                positions.push(x + corner[0], y + corner[1], z + corner[2]);
+                colors.push(rgb[0] * face.shade, rgb[1] * face.shade, rgb[2] * face.shade);
+            });
+        });
+    }
+
+    function greedy(blocks) {
         if (!blocks || !blocks.length) return { positions: [], colors: [], triangles: 0 };
         const step = blocks[0].size || 1;
         let minX = blocks[0].x;

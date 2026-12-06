@@ -35,6 +35,7 @@
     const langClose = document.getElementById('lang-close');
     const mode2d = document.getElementById('mode-2d');
     const mode3d = document.getElementById('mode-3d');
+    const packFile = document.getElementById('pack-file');
     const view3dCanvas = document.getElementById('view3d');
     const canvas = document.getElementById('map');
     const gridCanvas = document.getElementById('map-grid');
@@ -205,6 +206,7 @@
     }
 
     let view3d = null;
+    let packColors = new Map();
 
     function setFlatView() {
         mapViewport.classList.remove('mode-3d');
@@ -233,6 +235,13 @@
             });
             hideProgress();
         }
+        if (packColors.size && !volume.thinned) {
+            volume.blocks.forEach(function (block) {
+                const id = String(block.name || '').replace(/^minecraft:/, '');
+                const tint = packColors.get(id) || packColors.get(id + '_top') || packColors.get(id + '_side');
+                if (tint) block.color = tint;
+            });
+        }
         mapViewport.classList.add('mode-3d');
         view3dCanvas.hidden = false;
         mode2d.setAttribute('aria-pressed', 'false');
@@ -247,7 +256,8 @@
         const box = volume.bounds;
         const where = exportRect ? '框选' : (result.grid ? '结构' : '当前视口');
         let message = '三维' + where + '：X ' + box.minX + '–' + box.maxX + '，Y ' + box.minY + '–' + box.maxY + '，Z ' + box.minZ + '–' + box.maxZ + '。画出 ' + volume.blocks.length + ' 个非空气方块。';
-        if (volume.thinned) message += '范围太大，细节降为每 ' + volume.stepX + ' 格一块，相邻的块连在一起，整块范围都在。';
+        if (volume.thinned) message += '范围太大，用简化实心网格，每 ' + volume.stepX + ' 格一块，相邻的块连在一起。';
+        else message += '小范围使用方块外形。没有自己的资源包时，表面用方块颜色，不是官方贴图。';
         if (volume.skipped) message += '超过上限，跳过了 ' + volume.skipped + ' 个方块。';
         message += '点画面锁定鼠标。WASD 移动，空格上升，Shift 下降，滚轮前进后退，Esc 放开鼠标。';
         setStatus(message);
@@ -1067,6 +1077,56 @@
         clearFocus.hidden = true;
         renderRows();
         showSelection();
+    });
+    async function tintFromPack(files) {
+        const colors = new Map();
+        const names = [];
+        files.forEach(function (bytes, name) {
+            if (!/\.png$/i.test(name) || !/textures\/blocks?\//i.test(name)) return;
+            const base = name.split('/').pop().replace(/\.png$/i, '');
+            names.push([base, bytes]);
+        });
+        for (let i = 0; i < names.length; i++) {
+            try {
+                const blob = new Blob([names[i][1]], { type: 'image/png' });
+                const image = await createImageBitmap(blob);
+                const canvas = document.createElement('canvas');
+                canvas.width = image.width;
+                canvas.height = image.height;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(image, 0, 0);
+                const data = ctx.getImageData(0, 0, image.width, image.height).data;
+                let r = 0;
+                let g = 0;
+                let b = 0;
+                let n = 0;
+                for (let p = 0; p < data.length; p += 16) {
+                    if (data[p + 3] < 16) continue;
+                    r += data[p];
+                    g += data[p + 1];
+                    b += data[p + 2];
+                    n++;
+                }
+                if (!n) continue;
+                const hex = '#' + [r, g, b].map(function (v) { return Math.round(v / n).toString(16).padStart(2, '0'); }).join('');
+                colors.set(names[i][0], hex);
+            } catch (e) { /* 这张图读不了就跳过 */ }
+        }
+        return colors;
+    }
+
+    packFile.addEventListener('change', async function () {
+        const file = packFile.files && packFile.files[0];
+        packFile.value = '';
+        if (!file) return;
+        try {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const files = await MCBE.Zip.unzip(bytes);
+            packColors = await tintFromPack(files);
+            setStatus('已从你自己的资源包读取 ' + packColors.size + ' 个方块的平均色。没有贴图的仍用原来的颜色。这个包不会被上传或写进仓库。');
+        } catch (e) {
+            setStatus(e.message || String(e));
+        }
     });
     mode2d.addEventListener('click', function () { setFlatView(); });
     mode3d.addEventListener('click', function () { showSolidView(); });
