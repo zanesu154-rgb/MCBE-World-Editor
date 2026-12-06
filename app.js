@@ -33,6 +33,9 @@
     const langExport = document.getElementById('lang-export');
     const langFile = document.getElementById('lang-file');
     const langClose = document.getElementById('lang-close');
+    const mode2d = document.getElementById('mode-2d');
+    const mode3d = document.getElementById('mode-3d');
+    const view3dCanvas = document.getElementById('view3d');
     const canvas = document.getElementById('map');
     const gridCanvas = document.getElementById('map-grid');
     const hover = document.getElementById('hover');
@@ -201,7 +204,42 @@
         }
     }
 
+    let view3d = null;
+
+    function setFlatView() {
+        mapViewport.classList.remove('mode-3d');
+        view3dCanvas.hidden = true;
+        mode2d.setAttribute('aria-pressed', 'true');
+        mode3d.setAttribute('aria-pressed', 'false');
+    }
+
+    function showSolidView() {
+        if (!result) return;
+        let volume;
+        if (result.grid) {
+            volume = MCBE.Volume.fromStructure(result.structureTags || []);
+        } else {
+            const bounds = currentViewRect();
+            if (!bounds) return;
+            volume = MCBE.Volume.fromWorld(result.sections || new Map(), bounds, result.dim);
+        }
+        mapViewport.classList.add('mode-3d');
+        view3dCanvas.hidden = false;
+        mode2d.setAttribute('aria-pressed', 'false');
+        mode3d.setAttribute('aria-pressed', 'true');
+        if (!view3d) view3d = MCBE.View3D.mount(view3dCanvas);
+        if (!view3d) {
+            setStatus('这台浏览器没有可用的 WebGL，三维视图打不开。二维地图还在。');
+            setFlatView();
+            return;
+        }
+        const triangles = view3d.show(volume.blocks);
+        const clipped = volume.clipped ? '范围超过 ' + MCBE.Volume.MAX_AXIS + '×' + MCBE.Volume.MAX_HEIGHT + '，多出来的部分没有画。' : '';
+        setStatus('三维：' + volume.blocks.length + ' 个方块，' + triangles + ' 个三角。' + clipped + '拖动旋转，滚轮拉近。文字清单仍在右侧，切回二维看钉点。');
+    }
+
     function show(indexed) {
+        setFlatView();
         result = indexed;
         result.focus = null;
         result.dim = 0;
@@ -995,6 +1033,8 @@
         renderRows();
         showSelection();
     });
+    mode2d.addEventListener('click', function () { setFlatView(); });
+    mode3d.addEventListener('click', function () { showSolidView(); });
     gridToggle.setAttribute('aria-pressed', gridOn ? 'true' : 'false');
     gridToggle.addEventListener('click', function () {
         gridOn = !gridOn;

@@ -33,6 +33,10 @@
             <div class="view-head">
                 <p id="view-caption"></p>
                 <div id="dims" class="filters"></div>
+                <div class="mode-switch" role="group" aria-label="视图">
+                    <button id="mode-2d" type="button" aria-pressed="true">二维</button>
+                    <button id="mode-3d" type="button" aria-pressed="false">三维</button>
+                </div>
                 <button id="grid-toggle" type="button" aria-pressed="true">网格</button>
                 <button id="clear-focus" type="button" hidden>显示全部文字</button>
             </div>
@@ -40,6 +44,7 @@
             <div id="map-viewport" class="map-viewport">
                 <canvas id="map" width="320" height="180"></canvas>
                 <canvas id="map-grid" class="map-grid" width="320" height="180"></canvas>
+                <canvas id="view3d" class="view3d" hidden></canvas>
             </div>
             <p id="hover" class="note"></p>
             <div id="marker-box" class="marker-box">
@@ -109,6 +114,8 @@
     <script src="src/overview.js"></script>
     <script src="src/subchunk.js"></script>
     <script src="src/view.js"></script>
+    <script src="src/volume.js"></script>
+    <script src="src/view3d.js"></script>
     <script src="src/markers.js"></script>
     <script src="src/export.js"></script>
     <script src="src/text-index.js"></script>
