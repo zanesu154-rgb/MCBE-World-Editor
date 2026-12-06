@@ -18,31 +18,103 @@
     ];
 
     function mesh(blocks) {
-        const filled = new Set();
-        (blocks || []).forEach(function (block) { filled.add(block.x + ',' + block.y + ',' + block.z); });
+        if (!blocks || !blocks.length) return { positions: [], colors: [], triangles: 0 };
+        const step = blocks[0].size || 1;
+        let minX = blocks[0].x;
+        let minY = blocks[0].y;
+        let minZ = blocks[0].z;
+        blocks.forEach(function (block) {
+            if (block.x < minX) minX = block.x;
+            if (block.y < minY) minY = block.y;
+            if (block.z < minZ) minZ = block.z;
+        });
+        const color = new Map();
+        let nx = 0;
+        let ny = 0;
+        let nz = 0;
+        blocks.forEach(function (block) {
+            const ix = Math.round((block.x - minX) / step);
+            const iy = Math.round((block.y - minY) / step);
+            const iz = Math.round((block.z - minZ) / step);
+            color.set(ix + ',' + iy + ',' + iz, block.color);
+            if (ix + 1 > nx) nx = ix + 1;
+            if (iy + 1 > ny) ny = iy + 1;
+            if (iz + 1 > nz) nz = iz + 1;
+        });
+        function at(ix, iy, iz) {
+            if (ix < 0 || iy < 0 || iz < 0 || ix >= nx || iy >= ny || iz >= nz) return null;
+            return color.get(ix + ',' + iy + ',' + iz) || null;
+        }
         const positions = [];
         const colors = [];
-        (blocks || []).forEach(function (block) {
-            const rgb = hexRgb(block.color);
-            FACES.forEach(function (face) {
-                const nx = block.x + face.d[0];
-                const ny = block.y + face.d[1];
-                const nz = block.z + face.d[2];
-                if (filled.has(nx + ',' + ny + ',' + nz)) return;
-                const quad = face.corners.map(function (corner) {
-                    return [block.x + corner[0], block.y + corner[1], block.z + corner[2]];
-                });
-                [0, 1, 2, 0, 2, 3].forEach(function (index) {
-                    positions.push(quad[index][0], quad[index][1], quad[index][2]);
-                    colors.push(rgb[0] * face.shade, rgb[1] * face.shade, rgb[2] * face.shade);
-                });
-            });
+        const dims = [nx, ny, nz];
+        const origin = [minX, minY, minZ];
+        for (let d = 0; d < 3; d++) {
+            const u = (d + 1) % 3;
+            const v = (d + 2) % 3;
+            const maskW = dims[u];
+            const maskH = dims[v];
+            for (let plane = 0; plane <= dims[d]; plane++) {
+                const mask = new Array(maskW * maskH);
+                for (let j = 0; j < maskH; j++) {
+                    for (let i = 0; i < maskW; i++) {
+                        const pos = [0, 0, 0];
+                        pos[u] = i;
+                        pos[v] = j;
+                        pos[d] = plane - 1;
+                        const here = plane > 0 ? at(pos[0], pos[1], pos[2]) : null;
+                        pos[d] = plane;
+                        const there = plane < dims[d] ? at(pos[0], pos[1], pos[2]) : null;
+                        if (here && here !== there) mask[j * maskW + i] = here + '|+';
+                        else if (there && there !== here) mask[j * maskW + i] = there + '|-';
+                        else mask[j * maskW + i] = null;
+                    }
+                }
+                for (let j = 0; j < maskH; j++) {
+                    for (let i = 0; i < maskW; ) {
+                        const paint = mask[j * maskW + i];
+                        if (!paint) { i++; continue; }
+                        let w = 1;
+                        while (i + w < maskW && mask[j * maskW + i + w] === paint) w++;
+                        let h = 1;
+                        while (j + h < maskH) {
+                            let same = true;
+                            for (let k = 0; k < w; k++) {
+                                if (mask[(j + h) * maskW + i + k] !== paint) { same = false; break; }
+                            }
+                            if (!same) break;
+                            h++;
+                        }
+                        for (let hj = 0; hj < h; hj++) {
+                            for (let wk = 0; wk < w; wk++) mask[(j + hj) * maskW + i + wk] = null;
+                        }
+                        const back = paint.endsWith('|-');
+                        emitQuad(positions, colors, d, back ? -1 : 1, i, j, plane, w, h, paint.slice(0, -2), step, origin, u, v);
+                        i += w;
+                    }
+                }
+            }
+        }
+        return { positions: positions, colors: colors, triangles: positions.length / 9 };
+    }
+
+    function emitQuad(positions, colors, d, sign, i, j, slice, w, h, hex, step, origin, u, v) {
+        const shade = sign > 0 ? [1, 0.82, 0.9][d] : [0.55, 0.7, 0.64][d];
+        const rgb = hexRgb(hex);
+        const plane = slice * step + origin[d];
+        const p = [0, 0, 0];
+        const corners = [[0, 0], [w, 0], [w, h], [0, h]];
+        const quad = corners.map(function (corner) {
+            p[d] = plane;
+            p[u] = (i + corner[0]) * step + origin[u];
+            p[v] = (j + corner[1]) * step + origin[v];
+            return [p[0], p[1], p[2]];
         });
-        return {
-            positions: positions,
-            colors: colors,
-            triangles: positions.length / 9,
-        };
+        const order = sign > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+        order.forEach(function (index) {
+            positions.push(quad[index][0], quad[index][1], quad[index][2]);
+            colors.push(rgb[0] * shade, rgb[1] * shade, rgb[2] * shade);
+        });
     }
 
     function hexRgb(hex) {
@@ -56,7 +128,7 @@
         const program = programOf(gl);
         const posBuf = gl.createBuffer();
         const colorBuf = gl.createBuffer();
-        const state = { yaw: 0, pitch: -0.35, eye: [0, 8, 16], speed: 0.6, triangles: 0, mesh: null };
+        const state = { yaw: 0, pitch: -0.35, eye: [0, 8, 16], speed: 0.6, triangles: 0, mesh: null, uploads: 0 };
         const held = {};
         let running = false;
         canvas.addEventListener('click', function () {
@@ -100,17 +172,27 @@
             gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
             gl.enable(gl.DEPTH_TEST);
             gl.useProgram(program.program);
-            if (!state.mesh || !state.mesh.triangles) return;
+            if (!state.ready) return;
             gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(state.mesh.positions), gl.STATIC_DRAW);
             gl.enableVertexAttribArray(program.pos);
             gl.vertexAttribPointer(program.pos, 3, gl.FLOAT, false, 0, 0);
             gl.bindBuffer(gl.ARRAY_BUFFER, colorBuf);
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(state.mesh.colors), gl.STATIC_DRAW);
             gl.enableVertexAttribArray(program.color);
             gl.vertexAttribPointer(program.color, 3, gl.FLOAT, false, 0, 0);
             gl.uniformMatrix4fv(program.mvp, false, mvp(state, canvas.width / Math.max(canvas.height, 1)));
-            gl.drawArrays(gl.TRIANGLES, 0, state.mesh.triangles * 3);
+            gl.drawArrays(gl.TRIANGLES, 0, state.vertexCount);
+        }
+
+        function upload(built) {
+            state.mesh = built;
+            state.triangles = built.triangles;
+            state.vertexCount = built.triangles * 3;
+            state.ready = state.vertexCount > 0;
+            gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(built.positions), gl.STATIC_DRAW);
+            gl.bindBuffer(gl.ARRAY_BUFFER, colorBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(built.colors), gl.STATIC_DRAW);
+            state.uploads++;
         }
 
         function tick() {
@@ -122,8 +204,7 @@
 
         return {
             show: function (blocks) {
-                state.mesh = mesh(blocks);
-                state.triangles = state.mesh.triangles;
+                upload(mesh(blocks));
                 const box = bounds(blocks);
                 const span = Math.max(box.maxX - box.minX, box.maxZ - box.minZ, 8);
                 state.speed = Math.max(0.35, span / 90);
@@ -141,6 +222,7 @@
                 if (document.pointerLockElement === canvas) document.exitPointerLock();
             },
             resize: draw,
+            uploads: function () { return state.uploads; },
         };
     }
 

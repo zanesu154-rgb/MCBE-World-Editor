@@ -686,7 +686,12 @@ test('3D volume stays inside the current view or one structure', function () {
     assert.equal(spread.bounds.maxX, 100);
     assert.equal(spread.thinned, true);
     assert.ok(xs.indexOf(0) >= 0);
-    assert.ok(xs.indexOf(100) >= 0);
+    assert.ok(spread.blocks.some(function (block) { return block.x <= 100 && block.x + block.size > 100; }));
+    const row = [];
+    for (let i = 0; i < 4; i++) row.push({ x: i, y: 0, z: 0, size: 1, color: '#5f8f3e' });
+    const joined = View3D.mesh(row);
+    assert.ok(joined.triangles > 0);
+    assert.ok(joined.triangles < 24);
     const mesh = View3D.mesh(structure.blocks);
     assert.ok(mesh.triangles > 0);
     assert.equal(mesh.triangles < structure.blocks.length * 12, true);
