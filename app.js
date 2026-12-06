@@ -209,6 +209,7 @@
     function setFlatView() {
         mapViewport.classList.remove('mode-3d');
         view3dCanvas.hidden = true;
+        if (view3d) view3d.stop();
         mode2d.setAttribute('aria-pressed', 'true');
         mode3d.setAttribute('aria-pressed', 'false');
     }
@@ -238,9 +239,9 @@
         const box = volume.bounds;
         const where = exportRect ? '框选' : (result.grid ? '结构' : '当前视口');
         let message = '三维' + where + '：X ' + box.minX + '–' + box.maxX + '，Y ' + box.minY + '–' + box.maxY + '，Z ' + box.minZ + '–' + box.maxZ + '。画出 ' + volume.blocks.length + ' 个非空气方块。';
-        if (volume.clipped) message += '范围超过 ' + MCBE.Volume.MAX_AXIS + ' 格，外面的方块没有画。';
+        if (volume.thinned) message += '范围太大，没有逐格全画，每隔 ' + volume.stepX + ' 格（X）和 ' + volume.stepZ + ' 格（Z）取一列，整块范围都在。';
         if (volume.skipped) message += '超过上限，跳过了 ' + volume.skipped + ' 个方块。';
-        message += '拖动旋转，滚轮拉近。';
+        message += '点画面锁定鼠标。WASD 移动，空格上升，Shift 下降，滚轮前进后退，Esc 放开鼠标。';
         setStatus(message);
     }
 
@@ -248,21 +249,19 @@
         const blocks = volume.blocks.filter(function (block) {
             return block.x >= rect.minX && block.x <= rect.maxX && block.z >= rect.minZ && block.z <= rect.maxZ;
         });
-        const footprint = MCBE.Volume.capFootprint(rect.minX, rect.maxX, rect.minZ, rect.maxZ);
-        const kept = blocks.filter(function (block) {
-            return block.x >= footprint.minX && block.x <= footprint.maxX && block.z >= footprint.minZ && block.z <= footprint.maxZ;
-        });
         let minY = 0;
         let maxY = 0;
-        kept.forEach(function (block, index) {
+        blocks.forEach(function (block, index) {
             if (!index || block.y < minY) minY = block.y;
             if (!index || block.y > maxY) maxY = block.y;
         });
         return {
-            blocks: kept,
-            clipped: footprint.clipped,
+            blocks: blocks,
             skipped: volume.skipped,
-            bounds: { minX: footprint.minX, maxX: footprint.maxX, minZ: footprint.minZ, maxZ: footprint.maxZ, minY: minY, maxY: maxY },
+            thinned: volume.thinned,
+            stepX: volume.stepX,
+            stepZ: volume.stepZ,
+            bounds: { minX: rect.minX, maxX: rect.maxX, minZ: rect.minZ, maxZ: rect.maxZ, minY: minY, maxY: maxY },
         };
     }
 
