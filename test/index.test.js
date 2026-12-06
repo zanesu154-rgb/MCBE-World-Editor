@@ -697,6 +697,14 @@ test('3D volume stays inside the current view or one structure', function () {
     assert.equal(Shape.shapeOf('minecraft:tallgrass'), 'cross');
     assert.equal(Shape.shapeOf('minecraft:fence'), 'fence');
     assert.equal(Shape.shapeOf('minecraft:grass'), 'cube');
+    assert.ok(View3D.flyBlocksPerSecond <= 4);
+    assert.ok(View3D.wheelBlocks <= 1);
+    const walked = View3D.flyDelta(0, 0, { KeyW: true }, 1);
+    assert.ok(Math.abs(Math.hypot(walked[0], walked[1], walked[2]) - View3D.flyBlocksPerSecond) < 0.001);
+    const rose = View3D.flyDelta(0, 0, { Space: true }, 1);
+    assert.ok(Math.abs(rose[1] - View3D.flyBlocksPerSecond) < 0.001);
+    const dropped = View3D.flyDelta(0, 0, { ShiftLeft: true }, 1);
+    assert.ok(Math.abs(dropped[1] + View3D.flyBlocksPerSecond) < 0.001);
     const slab = View3D.mesh([{ x: 2, y: 5, z: 3, size: 1, name: 'minecraft:stone_slab', color: '#888888' }]);
     let slabMax = -Infinity;
     for (let i = 1; i < slab.positions.length; i += 3) slabMax = Math.max(slabMax, slab.positions[i]);
